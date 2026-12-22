@@ -60,7 +60,7 @@ test('turns: sessions share evenly, then their runs, and a page whose time is ov
 });
 
 test('ten calls at once start one daemon, the next call finds a browser ready', async () => {
-  const b = box(), all = await Promise.all(Array.from({ length: 10 }, (_, i) => (i < 3 ? b.shot([URL_, '-s', 'desktop', '-o', `o${i}.png`]) : (paths.start(b.env), null))));
+  const b = box(), all = await Promise.all(Array.from({ length: 10 }, (_, i) => (i < 3 ? b.shot([URL_, '-s', 'desktop', '-o', `o${i}.png`]) : (paths.start(b.env, b.cwd), null))));
   for (const r of all.filter(Boolean)) assert.equal(r.code, 0, r.text);
   await until('the daemon', () => existsSync(b.socket)); await sleep(300); assert.equal(b.daemons().length, 1, b.log());
   assert.equal(statSync(b.dir).mode & 0o77, 0); assert.equal(statSync(b.socket).mode & 0o77, 0);
