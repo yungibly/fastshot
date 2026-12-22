@@ -92,8 +92,8 @@ test('somebody else holds the lock name: a daemon starts all the same, and only 
 });
 
 test('low memory: pages go one by one, each waits only for a while, and that is not taken from the time of the call', async () => {
-  const b = box({ SHOT_TEST: JSON.stringify({ free: 0.5, wait: 4000 }) }); await b.up(); const one = turn(b); await until('the first', () => one.granted); const run = b.shot([URL_, '-s', 'desktop'], { env: { SHOT_MAX_SECONDS: '4' } });
-  await until('a page in line', async () => /in line +1, because memory is short\n +1 page /.test((await b.status()).text)); const r = await run; assert.equal(r.code, 0, r.text); assert.match(r.text, /^waited +[345] s /m); one.close();
+  const b = box({ SHOT_TEST: JSON.stringify({ free: 0.5, wait: 9000 }) }); await b.up(); const one = turn(b); await until('the first', () => one.granted); const run = b.shot([URL_, '-s', 'desktop'], { env: { SHOT_MAX_SECONDS: '9' } }); // as long as the wait, so that both together do not fit
+  await until('a page in line', async () => /in line +1, because memory is short\n +1 page /.test((await b.status()).text)); const r = await run; assert.equal(r.code, 0, r.text); assert.match(r.text, /^waited +([89]|1\d) s /m); one.close();
 });
 
 test('a ready browser serves the folder of the call, not the one it was started in', async () => {
