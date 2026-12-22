@@ -1,0 +1,13 @@
+{
+  "name": "fastshot",
+  "version": "0.2.0",
+  "description": "Look at web pages fast: many shots, one labelled sheet, findings in words. Made for coding agents.",
+  "license": "MIT",
+  "private": true,
+  "repository": "github:yungibly/fastshot",
+  "engines": { "node": ">=20" },
+  "bin": { "shot": "bin/shot" },
+  "scripts": { "test": "NODE_PATH=\"$PWD/node_modules\" node --test --test-timeout=120000 test/*.test.mjs" },
+  "dependencies": { "acorn": "^8.14.0" },
+  "optionalDependencies": { "playwright-core": "^1.50.0" }
+}

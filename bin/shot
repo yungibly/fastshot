@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// CommonJS, because package.json names no type. A daemon answers when there is one. Without it the same code runs right here.
+const args = process.argv.slice(2), { realpathSync } = require('node:fs');
+process.on('exit', code => { // an update moves the link that was called, and then deletes these files
+  let now; try { now = realpathSync(process.argv[1]); } catch { /* gone */ }
+  if (code && now !== __filename) console.error('shot: fastshot was updated during this run. Run it again.');
+});
+(process.env.SHOT_DAEMON === 'off' ? Promise.resolve(false) : import('../src/daemon/client.mjs').then(d => d.shot(args)).catch(() => false))
+  .then(done => done || import('../src/shot/cli.mjs').then(m => m.main(args)));
