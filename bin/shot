@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // CommonJS, because package.json names no type. A daemon answers when there is one. Without it the same code runs right here.
+if (parseInt(process.versions.node, 10) < 20) {
+  console.error(`shot needs Node 20 or newer. The one on PATH here is ${process.version}, ${process.execPath}`); process.exit(1);
+}
 const args = process.argv.slice(2), { realpathSync } = require('node:fs');
 process.on('exit', code => { // an update moves the link that was called, and then deletes these files
   let now; try { now = realpathSync(process.argv[1]); } catch { /* gone */ }

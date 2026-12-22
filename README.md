@@ -5,7 +5,7 @@ the page is ready, puts all pictures on one labelled sheet, and prints what is w
 
 ## Install
 
-On Linux, with [Homebrew](https://brew.sh):
+On Linux, with Node 20 or newer and [Homebrew](https://brew.sh):
 
     brew install yungibly/tap/fastshot
 
@@ -15,12 +15,13 @@ Then tell your agents about it. For Claude Code, add this line to `~/.claude/CLA
 To look at or check a web page, use `shot URL` instead of writing a Playwright script. Run `shot guide` before your first use.
 ```
 
-That is all. `shot guide` prints [the full instructions](GUIDE.md), which always belong to the version that is installed.
+That is all. `shot` runs on the Node that is on your PATH, so Homebrew installs nothing else. `shot guide` prints
+[the full instructions](GUIDE.md), which always belong to the version that is installed.
 
 `shot` uses the Playwright of the project it is run in and that one's Chromium, else any Chromium or Chrome it finds. If there
 is none: `npx playwright install chromium-headless-shell`.
 
-**Without Homebrew**, for example in the setup script of a cloud session, with Node 20 or newer:
+**Without Homebrew**, for example in the setup script of a cloud session:
 
     mkdir -p /opt/fastshot
     curl -fsSL https://github.com/yungibly/fastshot/releases/latest/download/fastshot.tar.gz | tar xz -C /opt/fastshot --strip-components=1

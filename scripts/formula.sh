@@ -18,13 +18,11 @@ class Fastshot < Formula
   license "MIT"
 
   depends_on :linux
-  depends_on "node"
+  depends_on "node" => :test
 
   def install
     doc.install "README.md"
     libexec.install Dir["*"]
-    # Homebrew's Node, whatever version a project puts first on PATH.
-    inreplace libexec/"bin/shot", %r{\A#!/usr/bin/env node$}, "#!#{Formula["node"].opt_bin}/node"
     bin.install_symlink libexec/"bin/shot"
   end
 
@@ -34,7 +32,8 @@ class Fastshot < Formula
 
         To look at or check a web page, use \`shot URL\` instead of writing a Playwright script. Run \`shot guide\` before your first use.
 
-      shot uses the Chromium of Playwright, or a Chrome that is installed. If you have neither:
+      shot runs on the Node that is on your PATH, 20 or newer. It uses the
+      Chromium of Playwright, or a Chrome that is installed. If you have neither:
 
         npx playwright install chromium-headless-shell
     EOS

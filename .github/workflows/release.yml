@@ -90,6 +90,9 @@ jobs:
         with:
           name: homebrew-formula
           path: formula
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
       - name: Find Homebrew
         run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
       - name: Install from the published archive and test the formula
@@ -99,11 +102,15 @@ jobs:
           cp formula/fastshot.rb "$tap/Formula/fastshot.rb"
           git -C "$tap" init
           brew install yungibly/release-test/fastshot
-          brew test yungibly/release-test/fastshot
+          if brew list --versions node; then echo 'It brought a Node of its own' >&2; exit 1; fi
       - name: Take pictures with it
         run: |
           node "$(brew --prefix fastshot)/libexec/node_modules/playwright-core/cli.js" install --with-deps chromium-headless-shell
           scripts/try.sh "$(brew --prefix)/bin/shot"
+      - name: Run the formula's own test
+        run: |
+          brew install node # what the formula lists for its test only
+          brew test yungibly/release-test/fastshot
 
   homebrew:
     name: Update the Homebrew tap
