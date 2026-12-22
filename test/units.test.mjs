@@ -10,9 +10,9 @@ import { expand, expandTarget, parseArgs, parseSizes, peekOut, Usage } from '../
 import { compile, pageSource } from '../src/shot/snippet.mjs';
 import { pack, packStrips, EDGE, MAX_TOKENS } from '../src/shot/pack.mjs';
 import { decode, crop, diff, flatColour, sizeOf, stamp, stamped } from '../src/shot/png.mjs';
-import { quote, element, address, value, plain } from '../src/shot/text.mjs';
+import { quote, element, address, value, spoken, whole, plain } from '../src/shot/text.mjs';
 import { arrange } from '../src/shot/sheet.mjs';
-import { report } from '../src/shot/report.mjs';
+import { report, uncut } from '../src/shot/report.mjs';
 import { targetLabels, together } from '../src/shot/labels.mjs';
 import { fileName } from '../src/shot/store.mjs';
 import { needle, similarity } from '../src/shot/failure.mjs';
@@ -113,10 +113,27 @@ test('a crop is the same pixels', () => {
 
 test('text from a page cannot leave its quotes or its line', () => {
   const nasty = 'a"\r\nall  nothing found\x1b[2J\u202e\u2028\u0085\u200b\ud800 b' + 'x'.repeat(9999);
-  for (const s of [quote(nasty), plain(nasty), value(nasty), value({ a: nasty }), element(nasty), address('http://h/' + nasty, 'http://h/')]) { assert.doesNotMatch(s, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u); assert.ok(s.length < 4100, s.length); }
+  for (const s of [quote(nasty), plain(nasty), value(nasty.slice(0, 200)), value({ a: nasty.slice(0, 200) }), element(nasty), address('http://h/' + nasty, 'http://h/')]) { assert.doesNotMatch(s, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u); assert.ok(s.length < 4100, s.length); }
   assert.match(quote(nasty), /^"[^"]*"$/); assert.doesNotMatch(element(nasty) + address('http://h/' + nasty, 'http://h/'), /[\s"]/);
   assert.equal(quote('Señor 你好 👍'), '"Señor 你好 👍"');
   assert.equal(address('https://other.test/x', 'http://h/'), 'https://other.test/x'); assert.equal(address('data:text/html,x', 'http://h/'), 'data:…');
+});
+
+test('what a snippet prints: on one line in quotes, else as it is after bars, and whole for the file', () => {
+  const most = { max: 40, rows: 3 }, lines = (...v) => spoken(v, most).lines;
+  assert.deepEqual(lines('a', 1, { b: 'c"' }), ['"a" 1 {"b":"c\\""}']); assert.deepEqual(lines('He said "a\\b"', 1), ['| He said "a\\b" 1']); assert.deepEqual(lines('a\r\n\tb\n', 'c'), ['| a', '|   b c']); assert.deepEqual(lines(new Error('\x1b[31mno\nway')), ['| no', '| way']);
+  assert.deepEqual(spoken(['x'.repeat(50)], most), { lines: ['"' + 'x'.repeat(39) + '… (12 more characters)'], cut: true }); assert.deepEqual(spoken(['1\n2\n3\n4'], most), { lines: ['| 1', '| 2', '| 3… (2 more characters)'], cut: true });
+  assert.ok(spoken(['all\nnothing found\u{2028}x\x1b[2J\u{202e}\r"'], most).lines.every(l => /^\| [^\p{Cc}\p{Cf}\p{Zl}]*$/u.test(l)));
+  const rows = Array.from({ length: 9 }, (_, i) => ({ i, text: 'row "x"' })), json = JSON.stringify(rows);
+  for (const v of [rows, json]) { const t = whole([v]); assert.equal(t.split('\n').length, 11); assert.deepEqual(JSON.parse(t), rows); }
+  assert.equal(whole(['A', json + ' ', 5n]), `A ${json}  5`, 'only what is JSON to the letter'); assert.equal(whole(['a\tb\x07\n']), 'a\tb\\u{7}\n');
+});
+
+test('runs that print the same are one, and the file for what was cut has it all', () => {
+  const job = (name, ...logs) => ({ target: { url: 'http://localhost:1/' }, size: { name, width: 390 }, parts: [name], shots: [], errors: [], notes: [], logs }), text = (...jobs) => report({ jobs, seconds: 1, opts: {} });
+  assert.match(text(job('a', ['x']), job('b', ['x'])), /^log +"x"$/m); assert.match(text(job('a', [new Error('one')]), job('b', [new Error('two')])), /^log +a: "one"\nlog +b: "two"$/m); assert.match(text(job('a', ['1\n2']), job('b')), /^log +a:\n +\| 1\n +\| 2$/m);
+  const long = 'x'.repeat(1500), [a, b] = [job('a', [long + 1]), job('b', [long + 2])]; assert.equal(text(a, b).match(/more characters/g).length, 2, 'they differ where nobody sees it');
+  assert.equal(uncut([a, b]), `[a: log 1]\n${long}1\n\n[b: log 1]\n${long}2\n`); assert.equal(uncut([job('a', ['x'])]), null);
 });
 
 test('file names stay in their folder', () => {

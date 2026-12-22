@@ -1,5 +1,5 @@
 // The printed report. Every word that a page can influence goes through text.mjs first.
-import { quote, element, elementWith, address, value, plain } from './text.mjs';
+import { quote, element, elementWith, address, spoken, whole, plain } from './text.mjs';
 import { join, together } from './labels.mjs';
 
 // Loading node:http for these would cost every run 20 ms.
@@ -45,8 +45,23 @@ export const findingKeys = (job, shot) => findings(job, shot).slice(0, 100).map(
 const ORDER = ['page error', 'console error', 'failed', 'blank', 'not settled', 'still moving', 'mid-movement', 'no viewport tag', 'overflow-x', 'text-cut', 'text-overlap', 'text-faint', 'img-broken', 'img-pending', 'img-no-size', 'img-stretched', 'loading', 'not checked'];
 export const clock = t => { const d = new Date(t), old = Date.now() - t > 18 * 3600e3; return (old ? `${d.getMonth() + 1}/${d.getDate()} ` : '') + d.toTimeString().slice(0, 5); };
 
-/** targets: what was shot. again: {time, other, command} for a repeated run. jobs, the arranged sheet and the run's facts -> the report's text. */
-export function report({ targets = [], again, jobs, sheet, seconds, waited = 0, share = 1, opts, notes = [], files = [], problem }) {
+// What the snippets logged and returned. Jobs that say the same are one, without a name.
+const LOGS = 30, SAID = [['log', { max: 1000, rows: 20 }, j => j.logs], ['result', { max: 4000, rows: 60 }, j => j.result === undefined || foreign(j.result) ? [] : [[j.result]]]];
+function said(jobs) {
+  return SAID.map(([what, most, pick]) => {
+    const all = jobs.map(j => ({ what, most, list: pick(j), more: what === 'log' && j.unkept || 0, name: jobs.length > 1 ? join(j.parts) : '' })).filter(s => s.list.length), text = s => s.list.map(v => spoken(v, { max: Infinity, rows: Infinity }).lines.join('\n')).join('\n');
+    return all.length > 1 && all.length === jobs.length && all.every(s => text(s) === text(all[0])) ? [{ ...all[0], name: '' }] : all;
+  });
+}
+/** All of it for a file, if the report leaves anything out, else null. */
+export function uncut(jobs) {
+  const all = said(jobs).flat(); if (!all.some(s => s.list.length > LOGS || s.list.some(v => spoken(v, s.most).cut))) return null;
+  const head = (s, t) => `[${s.name ? `${s.name}: ` : ''}${t}]\n`;
+  return all.flatMap(s => [...s.list.map((v, i) => head(s, s.what === 'log' ? `log ${i + 1}` : s.what) + whole(v) + '\n'), ...s.more ? [head(s, `${s.more} more logs were not kept`)] : []]).join('\n');
+}
+
+/** targets: what was shot. again: {time, other, command} for a repeated run. jobs, the arranged sheet, text: the file with what uncut() gave, and the run's facts -> the report's text. */
+export function report({ targets = [], again, jobs, sheet, seconds, waited = 0, share = 1, opts, notes = [], files = [], problem, text }) {
   const out = [], shots = jobs.flatMap(j => j.shots.map(s => Object.assign(s, { job: j }))), looked = shots.filter(s => !s.frame || s === s.job.shots.at(-1));
   const add = (left, text) => out.push([left, text]);
   const count = shots.length;
@@ -66,7 +81,6 @@ export function report({ targets = [], again, jobs, sheet, seconds, waited = 0, 
     const rest = [...set].filter(s => !whole.includes(s.job));
     return rest.length || !whole.length ? together([...set].map(s => s.parts)) : together(whole.map(j => j.parts));
   };
-  const jobName = j => jobs.length > 1 ? join(j.parts) : '';
 
   // A page that the server could not give is no picture of the page.
   const answers = new Map(); for (const s of looked) if (s.status >= 400) { const k = n(s.status); answers.set(k, (answers.get(k) || new Set()).add(s)); }
@@ -85,11 +99,14 @@ export function report({ targets = [], again, jobs, sheet, seconds, waited = 0, 
   }
 
   // What the snippet returned and logged.
-  for (const [what, pick] of [['log', j => j.logs.map(l => l.map(v => value(v, 1000)).join(' ')).slice(0, 30)], ['result', j => j.result === undefined || foreign(j.result) ? [] : [value(j.result)]]]) {
-    const all = jobs.map(j => [j, pick(j)]).filter(([, v]) => v.length), same = all.length === jobs.length && all.every(([, v]) => v.join('\n') === all[0][1].join('\n'));
-    for (const [j, v] of same ? all.slice(0, 1) : all) v.forEach((t, i) => add(i ? '' : what, (same || !jobName(j) ? '' : jobName(j) + ': ') + t));
-    const cut = Math.max(0, ...jobs.map(j => j.logs.length - 30)); if (what === 'log' && cut) add('', `and ${cut} more`);
+  for (const all of said(jobs)) {
+    for (const s of all) s.list.slice(0, LOGS).forEach((v, i) => {
+      const { lines } = spoken(v, s.most), left = i ? '' : s.what, who = s.name && `${s.name}: `;
+      if (who && lines.length > 1) { add(left, who.trim()); for (const l of lines) add('', l); } else lines.forEach((l, k) => add(k ? '' : left, who + l));
+    });
+    const more = Math.max(0, ...all.map(s => s.list.length + s.more - LOGS)); if (more) add('', `and ${more} more`);
   }
+  if (text) add('uncut', `${text} has all that --do logged and returned`);
 
   // Findings: the same one in several shots is one line.
   const all = new Map();

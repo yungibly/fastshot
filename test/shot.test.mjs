@@ -110,6 +110,22 @@ other.locator("h1").innerText()`]);
     assert.match(a.out, /^result +21$/m); assert.match(b.out, /^result +2$/m);
   });
 
+  test('what --do prints reads as it is, and what the report cuts is in a file', async () => {
+    const d = folder(), f = (...n) => join(d, '.shot', ...n), run = (code, ...more) => shot(d, [P + '/table', '--do', code, ...more]);
+    let r = await run('console.log("CHAT", JSON.stringify(Array.from({ length: 200 }, (_, id) => ({ id, by: "me" }))), phone); page.locator("pre").innerText()'); assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^log +desktop: \| CHAT \[\{"id":0,"by":"me"\},.*… \(\d+ more characters\)$/m); assert.match(r.out, /^result +\| row 0 {2}"0"\n +\| row 1 {2}"7"\n/m); assert.ok(r.out.length < 5000, r.out.length);
+    assert.match(line(r, 'uncut'), new RegExp(`^uncut +${f('log.txt')} has all that --do logged and returned$`)); const text = readFileSync(f('log.txt'), 'utf8');
+    assert.match(text, /^\[desktop: log 1\]\nCHAT \[\n \{"id":0,"by":"me"\},\n[\s\S]*\n \{"id":199,"by":"me"\}\n\] false\n\n\[phone: log 1\]\n/); assert.match(text, /\n\[result\]\nrow 0\t"0"\nrow 1\t"7"\n[\s\S]*\nrow 299\t"2093"\n$/);
+    // Many short ones, and with -o. Without a cut there is no file, and none is left of the run before.
+    r = await run('for (let i = 1; i < 251; i++) console.log(i)', '-o', '.shot/a.png'); assert.match(r.out, /^ +30\n +and 220 more\nuncut +\S+\/\.shot\/a-log\.txt has all/m); assert.match(readFileSync(f('a-log.txt'), 'utf8'), /\[log 250\]\n250\n$/); assert.ok(existsSync(f('log.txt')));
+    r = await run('"short"'); assert.match(r.out, /^result +"short"$/m); assert.doesNotMatch(r.out, /uncut/); assert.ok(!existsSync(f('log.txt')) && existsSync(f('a-log.txt')));
+  });
+
+  test('a text behind a layer that hides it is no overlap, two that both show are', async () => {
+    const [a, b] = await Promise.all([shot(folder(), [P + '/layers', '-s', 'phone']), shot(folder(), [P + '/collide', '-s', 'phone'])]);
+    assert.match(a.out, /^page +nothing found$/m, a.out); assert.match(b.out, /^text-overlap +p "Under raised" is under b "Over raised" .*\n +p "Under bare" is under b "Over bare" .*\n.*\n +and 7 more text-overlap$/m, b.out);
+  });
+
   test('identical shots appear once, with every name', async () => {
     const r = await shot(folder(), [P + '/', '-s', 'phone', '-t', 'light,dark']);
     assert.match(r.out, /390x868, 2 shots/); assert.match(r.out, /^identical +light = dark$/m);
@@ -280,7 +296,7 @@ other.locator("h1").innerText()`]);
     const d = folder(), r = await shot(d, [P + '/evil', '-s', 'desktop', '--do', 'console.log(page.title()); page.locator("button").getAttribute("aria-label")']);
     assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out.replaceAll('\n', ''), /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
     for (const l of r.out.trim().split('\n').slice(1)) { assert.match(l, /^(target|log|result|page error|console error|failed|loading|text-\w+|full size|below the fold|  ) /, l); assert.ok(l.length < 400, l); }
-    assert.doesNotMatch(r.out.split('\n').slice(2).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""'), /nothing found|exit 0|evil[^.:/]/, 'page text only inside quotes');
+    assert.doesNotMatch(r.out.split('\n').slice(2).join('\n').replace(/^(result)? +\| .*$/gm, '').replace(/"(?:[^"\\]|\\.)*"/g, '""'), /nothing found|exit 0|evil[^.:/]/, 'page text only inside quotes or after a bar');
   });
 
   test('nor through the name of a picture', async () => {

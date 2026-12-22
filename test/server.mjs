@@ -4,7 +4,19 @@ import { createHash } from 'node:crypto';
 
 const page = (body, head = '') => `<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Test</title><style>body{margin:0;font:16px/1.4 sans-serif;color:#222;background:#fff}h1{margin:16px}button{margin:16px;padding:8px 16px}</style>${head}<body>${body}`;
 
+/** For each class a text, and another one in a layer over it. */
+const layers = names => page(names.split(' ').map(n => `<section class=${n}><p>Under ${n}</p><div class=over><i></i><b>Over ${n}</b></div></section>`).join(''), `<style>
+  section{position:relative;height:44px;overflow:hidden;background:#fff}p{margin:0;padding:10px}b{font-weight:400}i{pointer-events:none}.over{position:absolute;inset:0;z-index:2;padding:10px}
+  .drawn .over::before,.sheet .over::after,.faded .over::before,.sunk .over::before,.dot .over::before,.away .over::before,.shared::before{content:"";position:absolute;inset:0;z-index:-1;background:#def}
+  .solid .over{background:#def}.wide .over{background:oklch(.95 .03 240)}.glass .over,.thin .over{background:#def6;backdrop-filter:blur(12px)}.drawn .over::before,.shared::before{background:#def6;backdrop-filter:blur(12px)}
+  .inner i{position:absolute;inset:0;z-index:-1;background:#def6;backdrop-filter:blur(12px)}
+  .tint .over{background:#def6}.thin .over{backdrop-filter:blur(1px)}.vivid .over{backdrop-filter:saturate(2)}.faded .over::before{opacity:.2}.dot .over::before{inset:0 0 auto auto;width:9px;height:9px}.away .over::before{transform:translateX(-100%)}
+  .sunk .over{position:static;margin-top:-44px}.sunk{z-index:0}.shared::before{z-index:auto}.shared p{position:relative}.raised .over{top:-6px}</style>`);
+
 export const PAGES = {
+  // An upper layer that hides the text below it: by its own ground or glass, or by one that ::before, ::after or an element inside it draws. And layers that let it show.
+  '/layers': layers('solid wide glass drawn sheet inner'), '/collide': layers('raised bare tint thin vivid faded dot away sunk shared'),
+  '/table': page(`<h1>Table</h1><pre id=t></pre><script>t.textContent=Array.from({length:300},(_,i)=>'row '+i+'\\t"'+i*7+'"').join('\\n')</script>`),
   '/': page(`<h1>Room</h1><nav><button class=menu onclick="panel.hidden=!panel.hidden">Menu</button><button onclick="send.textContent='Sent'" id=send>Send message</button></nav><div id=panel hidden role=dialog style="margin:16px;padding:16px;background:#def">Panel is open</div><p>path <b id=p></b></p><script>p.textContent=location.pathname+location.search+location.hash</script>`),
   '/state': page(`<h1 id=h></h1><script>h.textContent='State '+new URLSearchParams(location.search).get('state')</script>`),
   '/throws': page(`<h1>Broken</h1><script>console.error('first "line"\\nsecond line');setTimeout(()=>{plans.map(x=>x)},20)</script>`),
