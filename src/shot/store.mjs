@@ -1,6 +1,6 @@
 // The pictures on disk: the sheet, the single shots, and those that the next run compares with. What belongs to them in words
 // is in memory.mjs.
-//   .shot/sheet.png  .shot/NAME.png  .shot/.gitignore ("*")  .shot/last/  (a run with -o keeps its own .shot/last-HASH/)
+//   .shot/sheet.png  .shot/NAME.png  .shot/log.txt (what the report had to cut)  .shot/.gitignore ("*")  .shot/last/  (a run with -o keeps its own .shot/last-HASH/)
 // Two runs in one folder may overlap, so every file is written beside its place and renamed, each baseline is its own file,
 // and nothing is read, changed and written back.
 import { mkdirSync, renameSync, linkSync, copyFileSync, rmSync, lstatSync, readFileSync, readdirSync, existsSync, accessSync, constants } from 'node:fs';
@@ -99,16 +99,21 @@ export class Store {
   #removeSingles() { for (const f of this.memory.files) if (this.memory.owns(f)) quiet(() => rmSync(f)); }
   #stem() { return this.out === undefined ? '' : basename(this.sheet).replace(/\.png$/i, '') + '-'; }
 
-  /** Saves one shot at full size. The name comes from page addresses and snippets, so it is reduced to plain letters. */
-  saveSingle(label, png) {
-    const id = hash(png), base = fileName(label); let name = base;
+  /** The place for a file of this run, beside the sheet. The label comes from page addresses and snippets, so it is reduced to plain letters. */
+  #place(label, type) {
+    const base = fileName(label); let name = base;
     // Outside of .shot a file of that name may belong to the project. In .shot it may be the sheet of another run.
-    const place = () => join(dirname(this.sheet), `${this.#stem()}${name}.png`), taken = p => this.files.includes(p) || p === this.sheet || (!!quiet(() => lstatSync(p)) && !this.memory.owns(p) && (this.out !== undefined || ours(p, p)));
+    const place = () => join(dirname(this.sheet), `${this.#stem()}${name}.${type}`), taken = p => this.files.includes(p) || p === this.sheet || (!!quiet(() => lstatSync(p)) && !this.memory.owns(p) && (this.out !== undefined || ours(p, p)));
     for (let n = 2; taken(place()); n++) name = `${base}-${n}`;
-    const path = place(); this.files.push(path); const from = this.written.get(id);
+    const path = place(); this.files.push(path); return path;
+  }
+  /** Saves one shot at full size. */
+  saveSingle(label, png) {
+    const id = hash(png), path = this.#place(label, 'png'), from = this.written.get(id);
     if (from) writeLink(from, path); else { writeAtomic(path, png); this.written.set(id, path); }
     return path;
   }
+  saveText(label, text) { const path = this.#place(label, 'txt'); writeAtomic(path, text); return path; }
   saveSheet(image) { writeAtomic(this.sheet, stamp(image, this.sheet)); this.memory.wrote([this.sheet, ...this.files]); this.saved = true; }
 
   /** The picture and findings of the last run with the same page, size, theme and actions, or null. */

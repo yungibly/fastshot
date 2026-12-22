@@ -8,7 +8,7 @@ import { openBrowser, NoBrowser, endsIn, processor } from './driver.mjs';
 import { createSlots } from './slots.mjs';
 import { runJob } from './job.mjs';
 import { arrange, arrangeChanges, compose } from './sheet.mjs';
-import { report, findingKeys, clock } from './report.mjs';
+import { report, uncut, findingKeys, clock } from './report.mjs';
 import { targetLabels, join } from './labels.mjs';
 import { Store, clearSheet, staleSheet, lastRun, OWN_SHEET } from './store.mjs';
 import { session as asker } from './memory.mjs';
@@ -95,7 +95,8 @@ async function run(argv, cwd) {
     // A single shot is named after its size, everything else after what differs.
     const shots = jobs.flatMap(j => j.shots.map(s => Object.assign(s, { job: j })));
     for (const s of shots) if (!s.parts.some(Boolean)) s.parts = [s.job.size.name, ...s.parts.slice(1)];
-    let sheet = null, problem;
+    let sheet = null, problem, text = uncut(jobs);
+    if (text) try { text = store.saveText('log', text); } catch (e) { text = null; notes.push(`what --do logged could not be saved whole: ${e.message}`); }
     if (shots.length && why !== 'gone') try {
       const about = s => shown(s.job.target, cwd).replace(/^https?:\/\//, ''), plan = changed && shots.some(s => s.changes) ? arrangeChanges(shots, about) : arrange(shots, about), image = await compose(plan.tiles, plan.layout, session);
       phase('sheet');
@@ -110,7 +111,7 @@ async function run(argv, cwd) {
     await Promise.race([session?.close(), new Promise(r => setTimeout(r, 2000))]); session = null;
     phase('saved');
     const code = !sheet || jobs.some(j => j.failure) ? 1 : 0;
-    return { code, text: report({ targets: targets.map(t => shown(t, cwd)), again, jobs, sheet, problem, share, opts, notes, files: sheet?.files, seconds: spent() / 1000, waited: waited() / 1000 }) };
+    return { code, text: report({ targets: targets.map(t => shown(t, cwd)), again, jobs, sheet, problem, text, share, opts, notes, files: sheet?.files, seconds: spent() / 1000, waited: waited() / 1000 }) };
   } finally { store.close(); await session?.close(); }
 }
 

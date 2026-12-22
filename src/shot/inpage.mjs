@@ -57,15 +57,30 @@ export function inspect() {
       bg ??= canvas; if (bg && lines.length && lines.at(-1).e === e) { const m = fg.slice(0, 3).map((v, i) => v * fg[3] + bg[i] * (1 - fg[3])), a = lum(m), b = lum(bg), x = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (x < 3 && !e.closest('[disabled],[aria-disabled=true]') && !layerBehind(e, lines.at(-1).r, ground)) add('text-faint', lines.at(-1).r, e, { ratio: x }); } }
   }
   if (sideways) { const far = lines.filter(l => l.r.right > W + 1 && l.k.R > W + 1).sort((a, b) => b.r.right - a.r.right)[0]; if (far) add('overflow-x', far.r, far.e, { px: Math.round(far.r.right - W), view: W, line: true }); else out.push({ kind: 'overflow-x', at: [W, 0, sideways, H], el: 'page', text: '', px: sideways, view: W }); }
-  // Overlaps: sweep by top edge; both must really be painted at the crossing point.
+  // Overlaps: sweep by top edge; both must really be painted at the crossing point, with nothing between them that hides the lower one: a ground that
+  // is nearly solid, a picture, or frosted glass. Below 4px of blur a text can still be read.
+  const alpha = s => rgb(s)?.[3] ?? +(s.match(/\/ *([\d.e-]+)\)$/)?.[1] ?? 1), frosted = c => /url\(/.test(c.backdropFilter) || +c.backdropFilter?.match(/blur\(([\d.]+)px/)?.[1] >= 4;
+  const hides = (c, seen = 1) => alpha(c.backgroundColor) * seen > .9 || seen > .5 && (c.backgroundImage !== 'none' || frosted(c));
+  const inside = (r, x, y) => r.left <= x && r.right >= x && r.top <= y && r.bottom >= y, some = (...v) => v.some(v => v && v !== 'none');
+  const stacks = (e, c = css(e)) => c.zIndex !== 'auto' && (c.position !== 'static' || /flex|grid/.test(up(e) && css(up(e)).display)) || /fixed|sticky/.test(c.position) || c.opacity < 1 || c.isolation === 'isolate' || c.mixBlendMode !== 'normal' || some(c.transform, c.translate, c.scale, c.rotate, c.filter, c.backdropFilter, c.perspective, c.clipPath, c.maskImage) || /paint|layout|strict|content/.test(c.contain) || /transform|opacity|filter/.test(c.willChange);
+  // With a negative z-index a layer goes to the bottom of what stacks around it. If the lower text is in there too, the layer is below both.
+  const sinks = (c, e, low) => { if (!(c.zIndex < 0)) return false; while (e && !stacks(e)) e = up(e); return !e || e.contains(low); };
+  // elementsFromPoint says nothing of a layer that is drawn by ::before or ::after, nor of one that the pointer goes through.
+  const drawn = (e, which, x, y, low) => {
+    const c = getComputedStyle(e, which); if (c.content === 'none' || !/absolute|fixed/.test(c.position) || c.visibility !== 'visible' || !hides(c, +c.opacity) || sinks(c, e, low)) return false;
+    let p = e; while (p && !some(css(p).transform, css(p).filter, css(p).backdropFilter) && (c.position === 'fixed' || css(p).position === 'static')) p = up(p);
+    const r = p ? p.getBoundingClientRect() : { left: 0, top: 0, right: W, bottom: H }, [T, R, B, L] = ['top', 'right', 'bottom', 'left'].map(s => parseFloat(c[s]) + parseFloat(c['margin-' + s])), m = new DOMMatrix(c.transform);
+    return inside({ left: r.left + L, top: r.top + T, right: r.right - R, bottom: r.bottom - B }, x - m.e, y - m.f); };
+  let through = null; const passed = (e, x, y, low) => (through ??= all.filter(o => { const c = css(o); return c.pointerEvents === 'none' && /absolute|fixed/.test(c.position) && hides(c, +c.opacity) && shown(o); })).some(o => e.contains(o) && inside(o.getBoundingClientRect(), x, y) && !sinks(css(o), up(o), low));
   lines.sort((a, b) => a.r.top - b.r.top); const seen = new Set(); let tries = 0;
   for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length && lines[j].r.top < lines[i].r.bottom - 3; j++) {
     const a = lines[i], b = lines[j]; if (a.e === b.e || a.e.contains(b.e) || b.e.contains(a.e)) continue;
     const l = Math.max(a.r.left, b.r.left, a.k.L, b.k.L), r = Math.min(a.r.right, b.r.right, a.k.R, b.k.R), t = Math.max(a.r.top, b.r.top, a.k.T, b.k.T), m = Math.min(a.r.bottom, b.r.bottom, a.k.B, b.k.B);
     if (r - l < 4 || m - t < Math.min(a.r.height, b.r.height) * .35 || l < 0 || t < 0 || r > W || m > H || tries++ > 400) continue;
-    const st = document.elementsFromPoint((l + r) / 2, (t + m) / 2), ia = st.indexOf(a.e), ib = st.indexOf(b.e); if (ia < 0 || ib < 0) continue;
-    const mid = st.slice(Math.min(ia, ib), Math.max(ia, ib)); if (mid.some(e => { const c = css(e), g = rgb(c.backgroundColor); return (g && g[3] > .9) || c.backgroundImage !== 'none' || /^(IMG|VIDEO|CANVAS)$/.test(e.tagName); })) continue;
-    const under = name(b.e), key = name(a.e).el + name(a.e).text + '\n' + under.el + under.text; if (seen.has(key)) continue; seen.add(key); add('text-overlap', { left: l, top: t, width: r - l, height: m - t }, a.e, { over: under.el, overText: under.text });
+    const x = (l + r) / 2, y = (t + m) / 2, st = document.elementsFromPoint(x, y), ia = st.indexOf(a.e), ib = st.indexOf(b.e); if (ia < 0 || ib < 0) continue;
+    const low = ia < ib ? b.e : a.e, top = low === a.e ? b.e : a.e, mid = st.slice(Math.min(ia, ib), Math.max(ia, ib));
+    if (mid.some(e => !e.contains(low) && (hides(css(e)) || /^(IMG|VIDEO|CANVAS)$/.test(e.tagName) || passed(e, x, y, low)) || drawn(e, '::before', x, y, low) || drawn(e, '::after', x, y, low))) continue;
+    const over = name(top), key = name(low).el + name(low).text + '\n' + over.el + over.text; if (seen.has(key)) continue; seen.add(key); add('text-overlap', { left: l, top: t, width: r - l, height: m - t }, low, { over: over.el, overText: over.text });
   }
   // 3. Pictures.
   for (const e of all) if (e.tagName === 'IMG' && shown(e)) { const r = e.getBoundingClientRect(), src = (e.currentSrc || e.src || '').slice(0, 500);

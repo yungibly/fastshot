@@ -12,6 +12,7 @@ import { plain } from './text.mjs';
 const MARGIN = 24;           // CSS px around a close-up
 const MAX_PAGE = 40_000;     // device px that a full-page picture may be tall
 const MAX_SHOTS = 80;
+const MAX_LOGS = 2000;
 
 /**
  * job: {target: {url, raw}, size, theme, parts}. opts: {at, full, run, source, smooth}. env: {browser, kind, store}.
@@ -72,7 +73,7 @@ function place(stack) {
 }
 
 async function snippet(job, opts, page, context, cam) {
-  const log = (...a) => settleValue(a).then(v => { if (job.logs.length < 200) job.logs.push(v); });
+  const log = (...a) => settleValue(a).then(v => { if (job.logs.length < MAX_LOGS) job.logs.push(v); else job.unkept = (job.unkept || 0) + 1; });
   const scope = {
     page, context, phone: !!job.size.phone, theme: job.theme, shot: cam.shot, frames: cam.frames,
     wait: ms => { if (!Number.isFinite(+ms)) throw new Error(`wait() needs milliseconds, got ${typeof ms}`); return advance(page, +ms); },

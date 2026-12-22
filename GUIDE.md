@@ -38,6 +38,8 @@ Playwright JavaScript with `page`. Every statement is awaited for you. Runs once
 - `phone` is true at phone sizes: `if (phone) page.click(".menu")`.
 - The last value and any `console.log` are printed, so a question can be answered without a picture:
   `shot :5173 --do 'page.locator(".total").innerText()'`
+  Text with line breaks or quotes in it is printed as it is, each line after a `|`. What is long is cut, and then the line
+  `uncut` names a file with all of it.
 - For quotes or long scripts use a heredoc: `shot :5173 --do - <<'E'` ... `E`.
 - Each run starts signed out with empty storage. For a returning visitor, set storage, then `page.reload()`.
 
