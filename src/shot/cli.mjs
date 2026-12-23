@@ -52,6 +52,7 @@ function command(argv, cwd) {
   let c = given, last = null;
   if (again) { last = lastRun(cwd, o.out); if (!o.targets.length) delete given.targets; c = { ...last.command, ...given }; }
   if (!c.targets?.length) throw new Usage('no page given\nexample: shot :5173');
+  if (c.room !== undefined && !c.at?.trim()) throw new Usage("--room is the room around the element of --at, and there is none\nexample: shot :5173 --at '.card' --room 120");
   // Kept as text: stdin cannot be read again.
   if (c.do === '-') { c.do = readSnippet('-', cwd); if (!c.do.trim()) throw new Usage("--do - reads the snippet from stdin, and nothing came\nexample: shot :5173 --do - <<'E'"); }
   return { record: c, changed: !!changed, repeats: last };
@@ -69,7 +70,7 @@ async function run(argv, cwd) {
 
   const names = targetLabels(targets), several = names.map((l, i) => names.filter(x => x === l).length > 1 ? `${l} ${names.slice(0, i + 1).filter(x => x === l).length}`.trim() : l);
   let over = false, jobs = targets.flatMap((target, i) => themes.flatMap(theme => sizes.map(size => ({ target, theme, size, parts: [sizes.length > 1 ? size.name : '', themes.length > 1 ? theme : '', targets.length > 1 ? several[i] : ''] }))));
-  const opts = { at: o.at?.trim() || '', full: !!o.full, run: compiled, source: source.trim(), smooth: !!o.smooth, changed, themesGiven: o.themes !== undefined }, notes = [];
+  const opts = { at: o.at?.trim() || '', room: o.room === undefined ? undefined : +o.room, full: !!o.full, run: compiled, source: source.trim(), smooth: !!o.smooth, changed, themesGiven: o.themes !== undefined }, notes = [];
   if (store.moved) notes.push(store.moved === 'a link' ? '.shot in this folder is a link, or has one in it, so the sheet is in a temporary folder' : 'this folder cannot be written, so the sheet is in a temporary one');
   if (others(before) && !repeats) notes.push(`the run before this one (${clock(before.time)}) was from another session. If you work side by side, give each its own sheet: ${OWN_SHEET}`);
   const again = repeats && { time: repeats.time, other: others(repeats), command: spelled(o) };
@@ -122,10 +123,10 @@ function shown({ url, raw }, cwd) {
 }
 const quoted = s => /^[\w.,:/@%+=~-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`;
 /** The options as somebody would type them. */
-const spelled = o => plain(['shot', ...o.targets.map(quoted), ...[['sizes', '-s'], ['themes', '-t'], ['at', '--at'], ['out', '-o'], ['do', '--do']].flatMap(([k, f]) => o[k] === undefined ? [] : [f, quoted(o[k])]), ...['full', 'smooth'].filter(k => o[k]).map(k => `--${k}`)].join(' '), 240);
+const spelled = o => plain(['shot', ...o.targets.map(quoted), ...[['sizes', '-s'], ['themes', '-t'], ['at', '--at'], ['room', '--room'], ['out', '-o'], ['do', '--do']].flatMap(([k, f]) => o[k] === undefined ? [] : [f, quoted(o[k])]), ...['full', 'smooth'].filter(k => o[k]).map(k => `--${k}`)].join(' '), 240);
 
 const ours = file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 /** The examples of the guide, so that both always say the same. */
 function examples() {
-  return 'shot TARGET... [--do JS] [--at SELECTOR] [--full] [-s SIZES] [-t THEMES] [--changed] [--smooth] [-o SHEET.png]\n\n' + ours('GUIDE.md').split('\n').filter(l => /^ {4}shot /.test(l)).map(l => l.slice(2)).join('\n') + '\n  shot guide                  how to use all of this. Read it once before the first use\n';
+  return 'shot TARGET... [--do JS] [--at SELECTOR [--room PX]] [--full] [-s SIZES] [-t THEMES] [--changed] [--smooth] [-o SHEET.png]\n\n' + ours('GUIDE.md').split('\n').filter(l => /^ {4}shot /.test(l)).map(l => l.slice(2)).join('\n') + '\n  shot guide                  how to use all of this. Read it once before the first use\n';
 }

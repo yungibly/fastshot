@@ -28,7 +28,8 @@ export function pack(tiles) {
 
 /**
  * Like pack, but a tile may be tall: it is cut into strips laid side by side, with a small overlap so that no line of text
- * is lost at a cut. tiles: [{w, h, tall}]. Returns the layout plus `parts`: [{tile, y, h, n, of}] in the tiles' own pixels.
+ * is lost at a cut. tiles: [{w, h, tall, whole}]. Returns the layout plus `parts`: [{tile, y, h, n, of}] in the tiles' own pixels.
+ * In one piece it is easier to read, so nothing is cut if the pictures are nearly as large without: `whole` says how nearly.
  */
 export function packStrips(tiles, overlap = 24) {
   const cut = strip => tiles.flatMap((t, tile) => {
@@ -43,5 +44,6 @@ export function packStrips(tiles, overlap = 24) {
     const p = pack(parts.map(x => [tiles[x.tile].w, x.h]));
     if (p && (!best || p.scale > best.scale || (p.scale === best.scale && p.tokens < best.tokens))) best = { ...p, parts };
   }
-  return best;
+  const parts = cut(Infinity), p = best && pack(parts.map(x => [tiles[x.tile].w, x.h]));
+  return p && p.scale >= best.scale * Math.max(...tiles.map(t => t.whole ?? .9)) ? { ...p, parts } : best;
 }

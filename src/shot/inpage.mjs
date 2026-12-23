@@ -57,10 +57,10 @@ export function inspect() {
       bg ??= canvas; if (bg && lines.length && lines.at(-1).e === e) { const m = fg.slice(0, 3).map((v, i) => v * fg[3] + bg[i] * (1 - fg[3])), a = lum(m), b = lum(bg), x = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (x < 3 && !e.closest('[disabled],[aria-disabled=true]') && !layerBehind(e, lines.at(-1).r, ground)) add('text-faint', lines.at(-1).r, e, { ratio: x }); } }
   }
   if (sideways) { const far = lines.filter(l => l.r.right > W + 1 && l.k.R > W + 1).sort((a, b) => b.r.right - a.r.right)[0]; if (far) add('overflow-x', far.r, far.e, { px: Math.round(far.r.right - W), view: W, line: true }); else out.push({ kind: 'overflow-x', at: [W, 0, sideways, H], el: 'page', text: '', px: sideways, view: W }); }
-  // Overlaps: sweep by top edge; both must really be painted at the crossing point, with nothing between them that hides the lower one: a ground that
-  // is nearly solid, a picture, or frosted glass. Below 4px of blur a text can still be read.
+  // Overlaps: sweep by top edge; both must really be painted at the crossing point, with nothing between them that hides the lower one: grounds that
+  // let less than a fifth of it through together, as a menu may, a picture, or frosted glass. Below 4px of blur a text can still be read.
   const alpha = s => rgb(s)?.[3] ?? +(s.match(/\/ *([\d.e-]+)\)$/)?.[1] ?? 1), frosted = c => /url\(/.test(c.backdropFilter) || +c.backdropFilter?.match(/blur\(([\d.]+)px/)?.[1] >= 4;
-  const hides = (c, seen = 1) => alpha(c.backgroundColor) * seen > .9 || seen > .5 && (c.backgroundImage !== 'none' || frosted(c));
+  const THROUGH = .21, hides = (c, seen = 1) => alpha(c.backgroundColor) * seen > 1 - THROUGH || seen > .5 && (c.backgroundImage !== 'none' || frosted(c));
   const inside = (r, x, y) => r.left <= x && r.right >= x && r.top <= y && r.bottom >= y, some = (...v) => v.some(v => v && v !== 'none');
   const stacks = (e, c = css(e)) => c.zIndex !== 'auto' && (c.position !== 'static' || /flex|grid/.test(up(e) && css(up(e)).display)) || /fixed|sticky/.test(c.position) || c.opacity < 1 || c.isolation === 'isolate' || c.mixBlendMode !== 'normal' || some(c.transform, c.translate, c.scale, c.rotate, c.filter, c.backdropFilter, c.perspective, c.clipPath, c.maskImage) || /paint|layout|strict|content/.test(c.contain) || /transform|opacity|filter/.test(c.willChange);
   // With a negative z-index a layer goes to the bottom of what stacks around it. If the lower text is in there too, the layer is below both.
@@ -79,7 +79,7 @@ export function inspect() {
     if (r - l < 4 || m - t < Math.min(a.r.height, b.r.height) * .35 || l < 0 || t < 0 || r > W || m > H || tries++ > 400) continue;
     const x = (l + r) / 2, y = (t + m) / 2, st = document.elementsFromPoint(x, y), ia = st.indexOf(a.e), ib = st.indexOf(b.e); if (ia < 0 || ib < 0) continue;
     const low = ia < ib ? b.e : a.e, top = low === a.e ? b.e : a.e, mid = st.slice(Math.min(ia, ib), Math.max(ia, ib));
-    if (mid.some(e => !e.contains(low) && (hides(css(e)) || /^(IMG|VIDEO|CANVAS)$/.test(e.tagName) || passed(e, x, y, low)) || drawn(e, '::before', x, y, low) || drawn(e, '::after', x, y, low))) continue;
+    if (mid.reduce((v, e) => e.contains(low) ? v : v * (1 - alpha(css(e).backgroundColor)), 1) < THROUGH || mid.some(e => !e.contains(low) && (hides(css(e)) || /^(IMG|VIDEO|CANVAS)$/.test(e.tagName) || passed(e, x, y, low)) || drawn(e, '::before', x, y, low) || drawn(e, '::after', x, y, low))) continue;
     const over = name(top), key = name(low).el + name(low).text + '\n' + over.el + over.text; if (seen.has(key)) continue; seen.add(key); add('text-overlap', { left: l, top: t, width: r - l, height: m - t }, low, { over: over.el, overText: over.text });
   }
   // 3. Pictures.
@@ -130,10 +130,15 @@ export function scrollStep(i) {
   scrollTo({ top: Math.min(i * h, max), behavior: 'instant' }); return true;
 }
 
-// Brings an element into view. True if anything had to move.
+// Brings an element into view. True if anything had to move. What can be seen already stays where it is: a list that scrolls takes its rows away
+// from under the mouse, and shows another place than the one that a snippet went to.
 export function reveal(e) {
   const r = e.getBoundingClientRect(), x = scrollX, y = scrollY, W = document.documentElement.clientWidth, H = document.compatMode === 'CSS1Compat' ? document.documentElement.clientHeight : document.body.clientHeight;
-  if (r.top >= 0 && r.left >= 0 && r.bottom <= H && r.right <= W && e.checkVisibility?.() !== false && !(p => { for (; p; p = p.parentElement) if (/auto|scroll|hidden/.test(getComputedStyle(p).overflow)) return true; })(e.parentElement)) return false;
+  const up = e => e.parentElement || (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null), v = { L: 0, T: 0, R: W, B: H };
+  for (let q = e, p; (p = up(q)) && getComputedStyle(q).position !== 'fixed'; q = p) { const c = getComputedStyle(p), b = p.getBoundingClientRect(); if (p === document.body || p === document.documentElement) break; if (c.overflowX !== 'visible') { v.L = Math.max(v.L, b.left); v.R = Math.min(v.R, b.right); } if (c.overflowY !== 'visible') { v.T = Math.max(v.T, b.top); v.B = Math.min(v.B, b.bottom); } }
+  // All of it shows, or it is larger than the place it is in and fills that.
+  const shows = (a, b, from, to) => to - from > 1 && (a >= from - 1 && b <= to + 1 || a <= from + 1 && b >= to - 1);
+  if (shows(r.left, r.right, v.L, v.R) && shows(r.top, r.bottom, v.T, v.B)) return false;
   e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
   const q = e.getBoundingClientRect(); return q.top !== r.top || q.left !== r.left || x !== scrollX || y !== scrollY;
 }

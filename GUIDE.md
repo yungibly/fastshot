@@ -23,6 +23,7 @@ error, a value, a width) the report is enough.
     shot :5173 -s desktop                   one size; also phone, tablet, 1280x720, 390x844@3
     shot :5173 --full                       the whole page, cut into strips you can read
     shot :5173 --at '.price-card'           close-up of one element at double size (any Playwright selector)
+    shot :5173 --at '.row' --room 120       the same with 120 px around it, for a menu or tip that sticks out
 
 ## Doing things first: --do
 Playwright JavaScript with `page`. Every statement is awaited for you. Runs once for each page, size and theme.
@@ -31,11 +32,14 @@ Playwright JavaScript with `page`. Every statement is awaited for you. Runs once
 
 - `shot("name")` takes a picture at that point, `shot("name", {fullPage: true})` of the whole page. With `--full` all of
   them are whole pages. Without any, you get the page as it is at the end.
-- `frames(12, 90)` takes 12 pictures 90 ms apart, for animation. Pair it with `--at`.
+- `frames(12, 90)` takes 12 pictures 90 ms apart, for animation. Pair it with `--at`. The page's time stands still for each
+  picture, so they are exactly that far apart on any machine. A press right before it is the moment 0:
+  `page.click(".open"); frames(8, 40)`. Videos, smooth scrolling and the network don't stand still.
 - `wait(3000)` waits 3 real seconds. Only for what the page does later on its own schedule, such as a game or a message
   that goes away. If something comes late, wait for it by name: `page.waitForSelector(".row")`.
 - js`game.start()` runs code inside the page and returns the value. `${x}` in it puts in the value of your variable x.
-- `phone` is true at phone sizes: `if (phone) page.click(".menu")`.
+- `phone` is true at phone sizes: `if (phone) page.click(".menu")`. A click there is a tap, as from a finger, so it brings up no
+  hover tips. `page.hover()`, double clicks and right clicks are still a mouse.
 - The last value and any `console.log` are printed, so a question can be answered without a picture:
   `shot :5173 --do 'page.locator(".total").innerText()'`
   Text with line breaks or quotes in it is printed as it is, each line after a `|`. What is long is cut, and then the line

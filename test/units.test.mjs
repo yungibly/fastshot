@@ -9,7 +9,7 @@ import { deflateSync } from 'node:zlib';
 import { expand, expandTarget, parseArgs, parseSizes, peekOut, Usage } from '../src/shot/args.mjs';
 import { compile, pageSource } from '../src/shot/snippet.mjs';
 import { pack, packStrips, EDGE, MAX_TOKENS } from '../src/shot/pack.mjs';
-import { decode, crop, diff, flatColour, sizeOf, stamp, stamped } from '../src/shot/png.mjs';
+import { decode, crop, stack, diff, flatColour, sizeOf, stamp, stamped } from '../src/shot/png.mjs';
 import { quote, element, address, value, spoken, whole, plain } from '../src/shot/text.mjs';
 import { arrange } from '../src/shot/sheet.mjs';
 import { report, uncut } from '../src/shot/report.mjs';
@@ -47,10 +47,10 @@ test('sizes', () => {
 });
 
 test('an unknown option names the closest one', () => {
-  for (const [bad, good] of [['--ful', '--full'], ['--viewport', '-s'], ['--dark', '-t'], ['--wait', 'wait(ms) in --do'], ['--selector', '--at'], ['--chnged', '--changed']])
+  for (const [bad, good] of [['--ful', '--full'], ['--viewport', '-s'], ['--dark', '-t'], ['--wait', 'wait(ms) in --do'], ['--selector', '--at'], ['--padding', '--room'], ['--chnged', '--changed']])
     assert.throws(() => parseArgs([':1', bad]), e => e instanceof Usage && e.message.includes(good) && e.message.includes('example: shot'), bad);
   assert.equal(peekOut(['--do', '-o', '-o', 'x.png']), 'x.png');
-  assert.throws(() => parseArgs([':1', '-o', 'package.json']), Usage);
+  assert.throws(() => parseArgs([':1', '-o', 'package.json']), Usage); assert.throws(() => parseArgs([':1', '--at', 'p', '--room', '1em']), /CSS px/); assert.equal(parseArgs([':1', '--at', 'p', '--room=9']).room, '9');
 });
 
 test('every call of a snippet is awaited', async () => {
@@ -76,6 +76,13 @@ test('every call of a snippet is awaited', async () => {
   assert.throws(() => compile('page.click("a"', []), e => e instanceof SyntaxError && /line 1/.test(e.message));
 });
 
+test('an input right before frames() is where they begin', async () => {
+  const heard = [], page = { click: x => { if (!x) throw new Error('no'); }, title: () => 1, locator: () => page }, scope = { page, phone: true, frames: () => heard.push('film'), js: () => 1, step: next => { if (next) heard.push(next); } }, run = async src => { heard.length = 0; await compile(src, Object.keys(scope))(scope).catch(() => {}); return heard.join(' '); };
+  for (const s of ['page.click("a"); frames(3)', 'page.locator("b").click("c")\nawait frames(3)', 'js`go()`; frames(3)', 'if (phone) page.click(1); else page.title(); frames(2)', 'if (phone) { page.title(); page.click(1) }\nframes(2)', 'for (const x of [1]) { page.click(x); frames(2) }']) assert.equal(await run(s), 'frames film', s);
+  for (const s of ['page.title(); frames(3)', 'page.click(1); page.title(); frames(3)', 'const t = page.title(); frames(3)', 'frames(3)']) assert.equal(await run(s), 'film', s);
+  assert.equal(await run('page.click(); frames(3)'), 'frames failed');
+});
+
 test('values in js`...` arrive as data', () => { const js = (s, ...v) => pageSource(s, ...v); assert.equal(js`f(${'a"b'}, ${{ x: 1 }}).split("\n")`, 'f("a\\"b", {"x":1}).split("\\n")'); });
 
 test('layouts fit what a model reads untouched', () => {
@@ -85,6 +92,7 @@ test('layouts fit what a model reads untouched', () => {
     const p = packStrips(tiles); assert.ok(p.width <= EDGE && p.height <= EDGE && p.tokens <= MAX_TOKENS);
     tiles.forEach((t, i) => { const mine = p.parts.filter(x => x.tile === i); assert.equal(mine[0].y, 0); assert.equal(mine.at(-1).y + mine.at(-1).h, t.h); mine.slice(1).forEach((x, k) => assert.ok(x.y < mine[k].y + mine[k].h, 'strips overlap')); });
   }
+  const cuts = (h, whole) => packStrips([{ w: 700, h, tall: true, whole }]).parts.length; assert.equal(cuts(2700), 1, 'nearly as large in one piece'); assert.ok(cuts(3400) > 1); assert.equal(cuts(3400, .7), 1);
 });
 
 /** A PNG with all five row filters. */
@@ -109,6 +117,7 @@ test('a crop is the same pixels', () => {
   const at = (x, y) => [x * 7 + y & 255, y * 13 & 255, x * y & 255], a = png(200, 120, at), b = crop(a, 10.2, 5, 50, 40.5), d = decode(b);
   assert.deepEqual(sizeOf(b), { width: 51, height: 41 }); for (const [x, y] of [[0, 0], [50, 40], [20, 7]]) assert.deepEqual([...d.data.subarray((y * 51 + x) * 3, (y * 51 + x) * 3 + 3)], at(x + 10, y + 5));
   assert.deepEqual(decode(crop(a, -5, -5, 999, 999)).data, decode(a).data);
+  assert.deepEqual(decode(stack([crop(a, 0, 0, 200, 50), crop(a, 0, 50, 200, 70)])), decode(a)); assert.equal(stack([a, b]), null);
 });
 
 test('text from a page cannot leave its quotes or its line', () => {
