@@ -6,6 +6,7 @@ import { sizeOf } from './png.mjs';
 import { together } from './labels.mjs';
 
 const MAX_BYTES = 480_000; // a larger picture is re-encoded as JPEG when a model reads it
+const LEAST = .7;          // of its bytes a PNG keeps at least when it is packed as small as can be
 const whole = s => s.pieces.map(p => ({ png: p.png, y: Math.round(p.top * s.scale) }));
 const sum = b => createHash('sha256').update(b).digest('hex');
 
@@ -64,7 +65,7 @@ export async function compose(tiles, layout, { browser }) {
     const seen = tiles.map(t => (t.images || []).filter(i => i.y < t.src[1] + t.src[3] && i.y + sizeOf(i.png).height > t.src[1])), images = [...new Set(seen.flat().map(i => i.png))];
     await page.evaluate(async ({ images, tiles, label }) => {
       document.body.style.cssText = 'margin:0;overflow:hidden;background:#4b5563';
-      const urls = images.map(b => URL.createObjectURL(new Blob([Uint8Array.from(atob(b), c => c.charCodeAt(0))], { type: 'image/png' }))), wait = [];
+      const urls = images.map(b => `data:image/png;base64,${b}`), wait = [];
       for (const t of tiles) {
         const name = document.body.appendChild(document.createElement('div')); name.textContent = t.label;
         if (t.page) { const a = name.appendChild(document.createElement('span')); a.textContent = `  ${t.page}`; a.style.cssText = 'font-weight:normal;color:#e5e7eb'; }
@@ -76,7 +77,7 @@ export async function compose(tiles, layout, { browser }) {
       }
       await Promise.all(wait);
     }, { images: images.map(b => b.toString('base64')), tiles: tiles.map(({ images: _, ...t }, i) => ({ ...t, seen: seen[i].map(p => ({ image: images.indexOf(p.png), y: p.y })) })), label: LABEL });
-    let out = await capture(page);
+    let out = await capture(page); if (out.length > MAX_BYTES && out.length * LEAST < MAX_BYTES) out = await capture(page, { small: true });
     for (const quality of [92, 82, 70, 55]) { if (out.length <= MAX_BYTES) break; const smaller = await capture(page, { quality }); if (smaller.length < out.length) out = smaller; }
     return out;
   } finally { context.close().catch(() => {}); }

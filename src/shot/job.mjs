@@ -14,6 +14,7 @@ const MARGIN = 24;           // CSS px around a close-up, if --room does not say
 const MAX_PAGE = 40_000;     // device px that a full-page picture may be tall
 const MAX_SHOTS = 80;
 const MAX_LOGS = 2000;
+const DRAWN = 2;             // goes up when the same page gives other pixels than before, so that no run is told of changes that nobody made
 
 /**
  * job: {target: {url, raw}, size, theme, parts}. opts: {at, room, full, run, source, smooth}. env: {browser, kind, store}.
@@ -152,7 +153,7 @@ function camera(job, opts, env, page) {
 
   /** What changed since the last run that took this same picture. */
   async function compare(shot, area, at) {
-    shot.key = shotKey([job.target.url, job.size.width, job.size.height, scale, job.theme, at && opts.room !== undefined ? `${at} ${opts.room}` : at || '', shot.full, opts.source || '', shot.name, shot.frame ?? '']);
+    shot.key = shotKey([DRAWN, process.env.SHOT_BROWSER_ARGS || '', job.target.url, job.size.width, job.size.height, scale, job.theme, at && opts.room !== undefined ? `${at} ${opts.room}` : at || '', shot.full, opts.source || '', shot.name, shot.frame ?? '']);
     const base = env.store.baseline(shot.key); if (!base) return;
     shot.base = base; const boxes = [], z = shot.view ? job.size.width / shot.view[0] : 1; // a phone may show the page shrunk
     shot.pieces.forEach((p, i) => { const q = base.pieces[i]; if (q && q.top === p.top && !q.png.equals(p.png)) boxes.push(...diff(q.png, p.png, scale).map(px => ({ px, piece: i }))); });

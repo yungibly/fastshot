@@ -24,6 +24,9 @@ const STEP_TIMEOUT = 5000; // for one Playwright action in a snippet: a wrong se
 // What development servers keep open to reload the page after a change: Vite, Next, webpack, live-reload. It brings no content.
 const RELOAD = /^wss?:.*\/\?token=[\w-]{12}$|\/(_next\/)?webpack-hmr\b|\/__webpack_hmr\b|\/livereload\b|\/browser-sync\//;
 const pages = new WeakMap();
+// Headless Chromium on Linux fits the letters of web fonts to whole pixels, each of them, so the gaps between them are not those that people see.
+// No Mac and no phone does that, and neither does Chromium with a window.
+const ALWAYS = process.platform === 'linux' ? ['--font-render-hinting=none'] : [];
 
 let ready = null;
 /** Hands over a browser that is running already: the next openBrowser() returns it, if it still lives. */
@@ -32,7 +35,7 @@ export function offer(session) { ready = session; }
 /** {browser, kind, close()}. Takes the first Playwright whose browser starts, then any Chromium on the machine. */
 export async function openBrowser({ cwd = process.cwd() } = {}) {
   const given = ready; ready = null; if (given?.browser.isConnected()) { follow(given.browser); return given; }
-  const options = { args: (process.env.SHOT_BROWSER_ARGS || '').split(/\s+/).filter(Boolean) }, found = [...playwrights(cwd)], errors = [];
+  const options = { args: [...ALWAYS, ...(process.env.SHOT_BROWSER_ARGS || '').split(/\s+/).filter(Boolean)] }, found = [...playwrights(cwd)], errors = [];
   if (roomy('/dev/shm')) options.ignoreDefaultArgs = ['--disable-dev-shm-usage'];
   if (process.env.SHOT_BROWSER) options.executablePath = process.env.SHOT_BROWSER;
   // Playwright still removes its folders after the browser has closed, and this process does not wait for that. So they get a folder of their own.
@@ -61,7 +64,7 @@ export async function newPage(browser, { width, height, scale = 1, theme = 'ligh
   });
   await context.addInitScript(watch);
   const page = await context.newPage();
-  pages.set(page, Object.assign(track(page, context), { phone, smooth, slow: false, hold: false, mute: new Set(), step: limits(page) }));
+  pages.set(page, Object.assign(track(page, context), { phone, scale, smooth, slow: false, hold: false, mute: new Set(), step: limits(page) }));
   page.waitForTimeout = ms => advance(page, ms); if (phone) fingers(page);
   return { context, page };
 }
@@ -207,7 +210,7 @@ export async function settle(page, { maxMs = 10_000, whole = false } = {}) {
     if (cut()) return Object.assign(await finish(false, 'the machine is too busy'), { busy: true });
     if (t - start >= maxMs || (stuck && t - start >= maxMs / 2)) return finish(false, reason || change || 'it only just became quiet');
     // A look costs about 10 ms of the page's time per 2500 elements, so not more often than it helps.
-    await sleep(quiet === null ? 40 : change ? 80 : Math.min(100, Math.max(5, (enough - (useful() - quiet)) / Math.max(1, 2 - samples), frames ? 0 : 34)));
+    await sleep(quiet === null ? t - start < 400 ? 40 : 80 : change ? 80 : Math.min(100, Math.max(5, (enough - (useful() - quiet)) / Math.max(1, 2 - samples), frames ? 0 : 34)));
   }
 }
 
@@ -215,15 +218,39 @@ export async function settle(page, { maxMs = 10_000, whole = false } = {}) {
  * A PNG of the viewport, or of `clip` inside it, in the page's CSS px from the corner of what shows; with `quality` a WebP of
  * the viewport. It must not disturb the page: no size may change, not even for a moment. There is no fullPage for that
  * reason, see tall.mjs.
+ * Playwright has Chromium pack a PNG as small as it can, and that takes more of the processor than drawing the picture. Packed fast it is a
+ * quarter larger. `small` is for a picture whose size matters.
  */
-export async function capture(page, { clip, scale = 'device', quality } = {}) {
-  if (quality) { const { data } = await within((await session(page)).send('Page.captureScreenshot', { format: 'webp', quality, optimizeForSpeed: true }), 15_000, 'the page does not respond'); return Buffer.from(data, 'base64'); }
+export async function capture(page, { clip, quality, small = false } = {}) {
+  if (quality) return shoot(page, { format: 'webp', quality });
   if (clip && pages.get(page).phone) {
     // Where a phone shrinks a page (no viewport tag, or content that is too wide), a clip makes Chromium lay the page out anew.
     const zoom = await within(page.evaluate(() => visualViewport.scale), 5000, 'the page does not respond');
-    if (zoom !== 1) { const png = await capture(page, { scale }), k = zoom * (scale === 'device' ? await page.evaluate(() => devicePixelRatio) : 1); return crop(png, clip.x * k, clip.y * k, clip.width * k, clip.height * k); }
+    if (zoom !== 1) { const png = await capture(page), k = zoom * await page.evaluate(() => devicePixelRatio); return crop(png, clip.x * k, clip.y * k, clip.width * k, clip.height * k); }
   }
-  return within(page.screenshot({ clip, scale, timeout: 0 }), 15_000, 'the page does not respond');
+  if (!small) try { return await quick(page, clip); } catch (e) { if (page.isClosed() || pages.get(page).crashed || e.message === 'the page does not respond') throw e; /* else the way that Playwright knows */ }
+  return within(page.screenshot({ clip, timeout: 0 }), 15_000, 'the page does not respond');
+}
+const shoot = async (page, o) => Buffer.from((await within((await session(page)).send('Page.captureScreenshot', { ...o, optimizeForSpeed: true }), 15_000, 'the page does not respond')).data, 'base64');
+
+/** What Playwright does for a picture: fonts are there, and no caret shows, as that would come and go. */
+async function quick(page, clip) {
+  const net = pages.get(page), { width, height } = page.viewportSize(), { x, y } = clip ?? { x: 0, y: 0 }, { scale, phone } = net, caret = on => Promise.all(page.frames().filter(f => !net.mute.has(f)).map(f => within(f.evaluate(hideCaret, on), f.parentFrame() ? 1000 : 15_000, 'stuck').catch(e => silent(net, f, e))));
+  // Without a clip Chromium takes the page as it stands, but in CSS pixels. With one it asks this session for the size and the scale to draw in, so it has to know them.
+  const box = clip || scale !== 1 ? { x, y, width: Math.min(width, x + (clip?.width ?? width)) - x, height: Math.min(height, y + (clip?.height ?? height)) - y, scale: 1 } : null;
+  if (box) {
+    const at = await within(page.evaluate(() => [visualViewport.pageLeft, visualViewport.pageTop, visualViewport.scale]), 15_000, 'the page does not respond'), size = `${width}x${height}`;
+    if (at[2] !== 1) { box.scale = at[2]; if (!clip) { box.width = Math.floor(width / at[2] + .001); box.height = Math.floor(height / at[2] + .001); } } box.x += at[0]; box.y += at[1];
+    if (net.told !== size) { await (await session(page)).send('Emulation.setDeviceMetricsOverride', { mobile: phone, width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: scale, screenOrientation: phone && width <= height ? { angle: 0, type: 'portraitPrimary' } : { angle: phone ? 90 : 0, type: 'landscapePrimary' } }); net.told = size; }
+  }
+  const hidden = (await caret(true)).some(Boolean); try { return await shoot(page, { format: 'png', ...(box && { clip: box }) }); } finally { if (hidden) await caret(false); }
+}
+/** In the page: takes the caret out of the field that has it, or gives it back. True if there is one. */
+async function hideCaret(on) {
+  const key = Symbol.for('shot.caret'); if (!on) { const u = window[key]; delete window[key]; if (u) u.e.style.setProperty('caret-color', u.v, u.p); return false; }
+  if (document.fonts?.status === 'loading') await document.fonts.ready;
+  let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; if (!e?.style || !(e.isContentEditable || /^(INPUT|TEXTAREA)$/.test(e.tagName))) return false;
+  Object.defineProperty(window, key, { configurable: true, value: { e, v: e.style.getPropertyValue('caret-color'), p: e.style.getPropertyPriority('caret-color') } }); e.style.setProperty('caret-color', 'transparent', 'important'); return true;
 }
 
 /** Runs code in the page as its console would: statements, top-level await, and `const` that lasts until the next call. */

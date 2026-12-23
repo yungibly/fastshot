@@ -126,6 +126,40 @@ export function compile(src, names) {
   return scope => f(at(scope.step), held, ...names.map(k => scope[k]));
 }
 
+// What a snippet can use without leaving anything behind in this process or in the browser: all the rest goes with its pages.
+const PASSING = new Set('undefined NaN Infinity Object Array String Number Boolean BigInt Symbol Math JSON Date RegExp Map Set Promise Error TypeError parseInt parseFloat isNaN isFinite encodeURIComponent decodeURIComponent URL URLSearchParams Buffer fetch setTimeout clearTimeout structuredClone performance'.split(' '));
+const LASTING = /^(browser|newCDPSession|constructor|prototype|__\w+__)$/, IN_PAGE = /^(evaluate|evaluateAll|evaluateHandle|waitForFunction|addInitScript|\$eval|\$\$eval)$/;
+/**
+ * False if the snippet could change something that outlives its pages: it names anything but `names`, its own variables and the harmless
+ * part of the language, or a way to the browser as a whole. A function that Playwright runs inside the page may do what it likes there.
+ */
+export function harmless(src, names) {
+  const own = new Set(names), used = new Set(); let fine = true;
+  const key = n => { if (LASTING.test(n.name ?? n.value)) fine = false; }, root = n => (n.type === 'MemberExpression' ? root(n.object) : n.name);
+  const bind = p => {
+    if (!p) return; if (p.type === 'Identifier') own.add(p.name); else if (p.type === 'AssignmentPattern') bind(p.left); else if (p.type === 'RestElement') bind(p.argument);
+    else if (p.type === 'ArrayPattern') p.elements.forEach(bind); else if (p.type === 'ObjectPattern') p.properties.forEach(q => bind(q.value ?? q));
+  };
+  (function walk(n) {
+    if (!n) return;
+    switch (n.type) {
+      case 'Identifier': used.add(n.name); return;
+      case 'ThisExpression': case 'ImportExpression': case 'MetaProperty': case 'WithStatement': fine = false; return;
+      case 'MemberExpression': walk(n.object); if (n.computed) walk(n.property); if (!n.computed || n.property.type === 'Literal') key(n.property); return;
+      case 'Property': case 'PropertyDefinition': case 'MethodDefinition': if (n.computed) walk(n.key); else key(n.key); return walk(n.value);
+      case 'LabeledStatement': return walk(n.body);
+      case 'BreakStatement': case 'ContinueStatement': return;
+      case 'AssignmentExpression': case 'UpdateExpression': if (PASSING.has(root(n.left ?? n.argument))) fine = false; break;
+      case 'VariableDeclarator': bind(n.id); break;
+      case 'CatchClause': bind(n.param); break;
+      case 'CallExpression': if (IN_PAGE.test(n.callee.property?.name)) { walk(n.callee); return n.arguments.forEach(a => { if (!isFunction(a)) walk(a); }); } break;
+      default: if (isFunction(n)) { bind(n.id); n.params?.forEach(bind); }
+    }
+    children(n).forEach(walk);
+  })(parse(src, { ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }));
+  return fine && [...used].every(n => own.has(n) || PASSING.has(n));
+}
+
 /** Source for the page from js`...`. Values in ${} arrive as data, so js`setName(${name})` needs no quotes. */
 export function pageSource(strings, ...values) {
   const raw = strings.raw.map(s => s.replace(/\\([`$])/g, '$1'));
