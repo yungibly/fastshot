@@ -422,6 +422,25 @@ other.locator("h1").innerText()`]);
     } } finally { secure.closeAllConnections(); secure.close(); }
   });
 
+  test('a picture has the pixels that Playwright gives it, without a caret, and the page notices nothing', async () => {
+    const session = await driver.openBrowser(), html = body => `data:text/html,${encodeURIComponent(`<!doctype html><title>x</title>${body}<input id=i value=abc style="font-size:40px"><div style="height:3000px;background:linear-gradient(red,blue)"></div><script>window.seen=[];addEventListener('resize',()=>seen.push('resize'));new ResizeObserver(()=>seen.push('observer')).observe(document.documentElement)</script>`)}`;
+    try {
+      for (const [body, size] of [['<meta name=viewport content="width=device-width">', { width: 390, height: 844, scale: 2, phone: true }], ['', { width: 390, height: 844, scale: 2, phone: true }], ['', { width: 700, height: 500 }], ['', { width: 701, height: 501, scale: 1.5 }]]) for (const top of [0, 333]) {
+        const { page, context } = await driver.newPage(session.browser, size), what = JSON.stringify([size, top]); await page.goto(html(body)); await page.focus('#i'); await page.evaluate(y => scrollTo(0, y), top); await driver.settle(page); await page.evaluate(() => { seen.length = 0; });
+        for (const clip of [undefined, ...(await page.evaluate(() => visualViewport.scale) === 1 ? [{ x: 20, y: 30, width: 200, height: 151 }] : [])]) {
+          const [mine, theirs] = [await driver.capture(page, { clip }), await page.screenshot({ clip })]; assert.deepEqual(sizeOf(mine), sizeOf(theirs), what); assert.deepEqual(diff(theirs, mine), [], what);
+        }
+        assert.deepEqual(await page.evaluate(() => seen), [], what); assert.ok(!await page.evaluate(() => i.getAttribute('style').includes('caret')), what); await context.close();
+      }
+    } finally { await session.close(); }
+  });
+
+  test('letters of web fonts keep their widths, as on a Mac or a phone', async t => {
+    let font; try { font = readFileSync(execFileSync('fc-match', ['-f', '%{file}', 'sans-serif:fontformat=TrueType'], { encoding: 'utf8' })).toString('base64'); } catch { return t.skip('no font here to send to the page'); }
+    const d = folder(); writeFileSync(join(d, 'font.html'), `<!doctype html><meta name=viewport content="width=device-width"><title>x</title><style>@font-face{font-family:W;src:url(data:font/ttf;base64,${font})}p{font:15px W}</style><h1>Letters</h1><p><span>i</span><span>a</span><span>m</span><span>W</span><span>t</span></p>`);
+    const r = await shot(d, ['font.html', '--do', 'js`[...document.querySelectorAll("span")].every(e => Number.isInteger(e.getBoundingClientRect().width))`']); assert.equal(r.out.match(/^result.*$/gm)?.join(), 'result        false', r.out);
+  });
+
   test('the browser gets its shared memory from /dev/shm only where there is room', async () => {
     const d = folder(), args = join(d, 'args'), exe = join(d, 'browser'), real = browser(); writeFileSync(exe, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\nexec '${real}' "$@"\n`); chmodSync(exe, 0o755);
     const r = await shot(d, [P + '/', '-s', 'phone'], { env: { SHOT_BROWSER: exe } }); assert.equal(r.code, 0, r.out);

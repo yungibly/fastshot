@@ -52,11 +52,23 @@ How long 24 pictures of a React app took (2 addresses, 2 sizes, 6 themes; 4 cpu 
 So one picture costs as much CPU with `shot` as with a script. What spares the machine is loading a page once for many pictures;
 the guide shows agents how. Seven of these jobs at once took 27 s and 107 s of CPU that way, and 48 s and 190 s with scripts.
 
+Those figures are older than 0.4. Since then a run hands its browser on and packs its pictures faster: a very simple page takes 1.0 s of CPU
+instead of 1.8 s, four real ones 12 to 25% less than before.
+
+**The graphics chip** is not used, on purpose. On a GTX 1070 it saved about a tenth of the processor time, but the browsers that stand
+ready took a third to a half more memory, up to 43% of the pixels came out slightly different, so a run could not be compared with one
+in software, and with Vulkan a first picture often failed. A page whose WebGL needs the chip gets it with
+`SHOT_BROWSER_ARGS=--use-angle=gl-egl shot :5173`. Such runs are compared only with each other.
+
 ## The daemon
 
 The first `shot` starts a small background program, one per user. It keeps browsers ready and lets the runs of all sessions take
 turns, so that they do not starve each other. It keeps two browsers for each recent project setup, closes them after 5 minutes
 without a call or when memory runs short, and ends after 15 minutes without work.
+
+Starting Node, Playwright and a browser costs more than drawing a simple page. So a run hands its browser on to the next one, up to 50
+times. Every run still gets a browser context of its own: signed out, empty, and gone afterwards. If a `--do` could reach more than its
+pages, because it uses `process` or `import()` for example, its browser ends with it.
 
 You can update while sessions are working: what is running finishes, and the next call uses the new version.
 

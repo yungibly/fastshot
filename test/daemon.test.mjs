@@ -102,6 +102,20 @@ test('a ready browser serves the folder of the call, not the one it was started 
   assert.match(r.text, /"two"/); assert.ok(r.text.includes(join(b.cwd, 'two'))); assert.ok(existsSync(join(b.cwd, 'two/.shot/sheet.png'))); assert.match((await b.status()).text, /2 calls so far \(1 found/);
 });
 
+test('a call that leaves only pages behind gives its browser back, with nothing of it for the next one. Any other takes it along', { skip: !linux }, async () => {
+  const b = box({ SHOT_READY: '1' }), pid = await b.up(), run = async (code, env) => { const r = await b.shot([URL_, '-s', 'desktop', '--do', code], { env }); assert.equal(r.code, 0, r.text); return r.text; }, store = '[localStorage.a ?? "none", document.cookie || "none", window.name || "none"].join()';
+  assert.equal((await b.shot([URL_, '-s', 'desktop'])).code, 0); await warm(b); const [worker] = children(pid), [browser] = children(worker);
+  assert.match(await run(`js\`localStorage.a = 1; document.cookie = "a=1"; window.name = "x"\`; page.context().newPage(); js\`${store}\``, { HELLO: 'one' }), /"1,a=1,x"/); assert.match(await run(`js\`${store}\``), /"none,none,none"/);
+  assert.equal((await b.shot(['--nonsense'])).code, 2); assert.deepEqual(children(pid), [worker]); assert.deepEqual(children(worker), [browser], 'the same browser for all of them');
+  const last = await run('console.log(process.pid, process.env.HELLO, process.cwd(), page.context().browser().contexts().length)', { HELLO: 'two' }); assert.match(last, new RegExp(`${worker}[^\\n]*two[^\\n]*${b.cwd}[^\\n]*1`)); await until('it is gone', () => !alive(worker) && !alive(browser));
+  await warm(b); assert.notEqual(children(pid)[0], worker); assert.match((await b.status()).text, /5 calls so far/);
+});
+
+test('a call waits for a browser that is coming back instead of starting one', { skip: !linux }, async () => {
+  const b = box({ SHOT_READY: '1' }), pid = await b.up(); await b.shot([URL_, '-s', 'desktop']); await warm(b); const [worker] = children(pid);
+  for (let i = 0; i < 4; i++) assert.equal((await b.shot([URL_, '-s', 'desktop'])).code, 0); assert.deepEqual(children(pid), [worker]); assert.match((await b.status()).text, /5 calls so far \(4 found a browser ready\)/);
+});
+
 test('a snippet that ends the process, loops or kills its browser hurts only its own run', async () => {
   const b = box({ SHOT_MAX_SECONDS: '1' }); await b.up();
   const bad = ['process.exit(7)', 'process.kill(process.pid, "SIGKILL")', 'for (;;) {}'].map((code, i) => b.shot([URL_, '-s', 'desktop', '-o', `bad${i}.png`, '--do', code], { env: { SHOT_SESSION: `bad${i}`, SHOT_MAX_SECONDS: i === 2 ? '-9' : '60' } }));

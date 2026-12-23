@@ -46,6 +46,7 @@ Playwright JavaScript with `page`. Every statement is awaited for you. Runs once
   `uncut` names a file with all of it.
 - For quotes or long scripts use a heredoc: `shot :5173 --do - <<'E'` ... `E`.
 - Each run starts signed out with empty storage. For a returning visitor, set storage, then `page.reload()`.
+- `process`, `import()` and the like work too, but such a run uses up a whole browser. So use them only if you need them.
 
 ## Many themes or states of one page: load it once
 Loading is most of the work. If the app can switch in place, loop in `--do` instead of asking for a page per theme. 24

@@ -1,6 +1,6 @@
 {
   "name": "fastshot",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Look at web pages fast: many shots, one labelled sheet, findings in words. Made for coding agents.",
   "license": "MIT",
   "private": true,

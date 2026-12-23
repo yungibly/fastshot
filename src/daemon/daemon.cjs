@@ -65,19 +65,23 @@ alone(() => {
   const session = (env, cwd) => env.SHOT_SESSION || env.CLAUDE_CODE_SESSION_ID || cwd;
   async function shot(body, reply, gone) {
     const { argv, cwd, env, umask, origin } = body, held = new Map(), kind = await workers.kind(cwd, env); if (gone.aborted) return;
-    const w = workers.get(kind), end = Math.max(5e3, origin + 1000 * (Number(env.SHOT_MAX_SECONDS) || 100) + wait + 7e3 - Date.now()); w.busy = true; // in all below the 120 s of an agent's shell
-    let said = false, timedOut = false; const stop = () => w.kill(), late = setTimeout(() => { timedOut = true; reply({ e: 'shot: the run did not end in time and was stopped. A loop in --do?\n' }); stop(); }, end); gone.addEventListener('abort', stop, { once: true });
-    for (const [pipe, k] of [[w.child.stdout, 'o'], [w.child.stderr, 'e']]) { const d = new StringDecoder('utf8'); pipe.on('data', b => { const s = d.write(b); if (s) { said = true; reply({ [k]: s }); } }); }
-    w.child.on('message', m => {
+    const w = await workers.get(kind), limit = Math.max(5e3, origin + 1000 * (Number(env.SHOT_MAX_SECONDS) || 100) + wait + 7e3 - Date.now()); // in all below the 120 s of an agent's shell
+    if (gone.aborted) return workers.stand(w);
+    let said = false, timedOut = false; const stop = () => w.kill(), late = setTimeout(() => { timedOut = true; reply({ e: 'shot: the run did not end in time and was stopped. A loop in --do?\n' }); stop(); }, limit); gone.addEventListener('abort', stop, { once: true });
+    const over = [], listen = (from, event, f) => { from.on(event, f); over.push(() => from.off(event, f)); }, say = (k, s) => { if (s) { said = true; reply({ [k]: s }); } };
+    for (const [pipe, k] of [[w.child.stdout, 'o'], [w.child.stderr, 'e']]) { const d = new StringDecoder('utf8'); listen(pipe, 'data', b => say(k, d.write(b))); }
+    const ended = new Promise(r => {
+      const end = (code, signal) => r({ code, signal });
+      listen(w.child, 'message', ({ end: m }) => { if (!m) return; say('o', m.out); say('e', m.err); if (m.clean) workers.expect(w, true); else w.going = true; end(m.code); });
+      listen(w.child, 'close', end); listen(w.child, 'error', e => { say('e', `shot: Node could not be started: ${e.message}. Run it again.\n`); end(1); });
+      listen(w.child, 'exit', (c, s) => setTimeout(end, 500, c, s)); // something that a snippet left running may keep the output open
+    });
+    listen(w.child, 'message', m => {
       if (m.take) { const ac = new AbortController(); held.set(m.take, ac); turns.take({ session: session(env, cwd), cwd, pid: w.child.pid }, ac.signal).then(() => w.child.send({ go: m.take }, () => {}), () => {}); }
       if (m.done) { held.get(m.done)?.abort(); held.delete(m.done); }
     });
-    w.child.send({ run: { argv, cwd, env, umask, origin } }, () => {}); w.child.stdin.end(body.input ?? '');
-    const { code, signal } = await new Promise(r => {
-      const end = (code, signal) => r({ code, signal });
-      w.child.once('close', end); w.child.once('error', e => { said = true; reply({ e: `shot: Node could not be started: ${e.message}. Run it again.\n` }); end(1); });
-      w.child.once('exit', (c, s) => setTimeout(end, 500, c, s)); // something that a snippet left running may keep the output open
-    });
+    w.child.send({ run: { argv, cwd, env, umask, origin, input: body.input } }, () => {});
+    const { code, signal } = await ended; for (const f of over) f();
     const why = signal === 'SIGKILL' ? 'was killed (SIGKILL) before it could report. Linux does that when memory runs out: `shot --status` shows what takes it. Run it again, with fewer pages, sizes or themes at once.'
       : signal ? `crashed (${signal}) before it could report. Run it again. If it happens again, try SHOT_DAEMON=off.` : !said ? `ended with exit code ${code} and without a report. Does --do end the process?` : '';
     if (why && !timedOut) reply({ e: `shot: this run ${why}\n` });

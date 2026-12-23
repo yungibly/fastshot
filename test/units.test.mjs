@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { deflateSync } from 'node:zlib';
 import { expand, expandTarget, parseArgs, parseSizes, peekOut, Usage } from '../src/shot/args.mjs';
-import { compile, pageSource } from '../src/shot/snippet.mjs';
+import { compile, harmless, pageSource } from '../src/shot/snippet.mjs';
 import { pack, packStrips, EDGE, MAX_TOKENS } from '../src/shot/pack.mjs';
 import { decode, crop, stack, diff, flatColour, sizeOf, stamp, stamped } from '../src/shot/png.mjs';
 import { quote, element, address, value, spoken, whole, plain } from '../src/shot/text.mjs';
@@ -74,6 +74,16 @@ test('every call of a snippet is awaited', async () => {
   await assert.rejects(run('page.click("a"); page.nothing("x"); page.click("b")'), e => e.statement === 'page.nothing("x")'); assert.deepEqual(log, ['a']);
   await assert.rejects(run('throw "text"'), e => e === 'text');
   assert.throws(() => compile('page.click("a"', []), e => e instanceof SyntaxError && /line 1/.test(e.message));
+});
+
+test('a snippet that can only touch its pages is told from one that may leave something behind', () => {
+  const own = ['page', 'context', 'shot', 'frames', 'wait', 'js', 'phone', 'theme', 'console'], js = '`';
+  for (const s of ['page.click("a"); shot("x"); frames(3)', `for (const t of ["a", "b"]) { js${js}setTheme(\${t}); process.exit()${js}; shot(t) }`, 'page.evaluate(() => { window.x = 1; Math.random = () => 0; document.title = location.href })', 'await new Promise(r => setTimeout(r, 5))',
+    'const { a, b: [c], ...d } = await page.evaluate(n => n, 1); let e = 0; e++; console.log(a, c, d, e)', 'page.route("**", async (r, { url } = {}) => { try { await r.continue() } catch (e) { console.log(e, url) } })', 'if (phone) page.click(".menu"); else out: for (;;) break out', 'function f(x) { return x * 2 } f(2)', 'JSON.stringify([...new Set([1])].map(Number))', 'const o = { process: 1 }; o.process = 2; o'])
+    assert.equal(harmless(s, own), true, s);
+  for (const s of ['process.exit()', 'x = 1', 'globalThis.x = 1', 'this.x = 1', 'const f = await import("fs")', 'require("fs")', 'page.context().browser().close()', 'const { browser } = page.context()', 'page["browser"]', 'context.newCDPSession(page)', 'Math.random = () => 1', 'JSON.n++', 'Array.prototype.x = 1',
+    'shot.constructor("return process")()', 'setInterval(() => {}, 5)', 'const f = () => { document.title = "x" }; page.evaluate(f)', 'page.evaluate(() => 1, process.env)', 'eval("1")', 'for (i of [1]) shot()'])
+    assert.equal(harmless(s, own), false, s);
 });
 
 test('an input right before frames() is where they begin', async () => {
