@@ -15,18 +15,18 @@ const PHONE_MAX = 500; // CSS px: at or below this width a size is a phone
 
 // option -> [canonical name, takes a value]
 const OPTIONS = {
-  '--do': ['do', true], '--at': ['at', true], '--full': ['full', false], '-s': ['sizes', true], '--size': ['sizes', true], '--sizes': ['sizes', true],
+  '--do': ['do', true], '--at': ['at', true], '--room': ['room', true], '--full': ['full', false], '-s': ['sizes', true], '--size': ['sizes', true], '--sizes': ['sizes', true],
   '-t': ['themes', true], '--theme': ['themes', true], '--themes': ['themes', true], '--changed': ['changed', false], '--smooth': ['smooth', false],
   '-o': ['out', true], '--out': ['out', true], '--output': ['out', true], '-h': ['help', false], '--help': ['help', false], '--version': ['version', false],
 };
 const EXAMPLE = {
-  do: `shot :5173 --do 'page.click("text=Menu")'`, at: `shot :5173 --at '.card'`, full: 'shot :5173 --full', sizes: 'shot :5173 -s desktop,390x844@3',
+  do: `shot :5173 --do 'page.click("text=Menu")'`, at: `shot :5173 --at '.card'`, room: `shot :5173 --at '.card' --room 120`, full: 'shot :5173 --full', sizes: 'shot :5173 -s desktop,390x844@3',
   themes: 'shot :5173 -t light,dark', changed: 'shot again --changed', smooth: 'shot :5173 --smooth', out: 'shot :5173 -o .shot/mine.png', help: 'shot --help', version: 'shot --version',
 };
 // Options people know from other tools, and what does the same job here.
 const HABIT = [
   [/^--?(wait|delay|timeout|sleep|wait-?for.*|network-?idle|selector-to-wait-for)$/i, 'do', `No wait option: shot waits by itself. For a timer or a game use wait(ms) in --do`, `shot :5173 --do 'wait(3000)'`],
-  [/^--?(full-?page|whole|long)$/i, 'full'], [/^--?(selector|element|clip|crop|locator|zoom)$/i, 'at'],
+  [/^--?(full-?page|whole|long)$/i, 'full'], [/^--?(selector|element|clip|crop|locator|zoom)$/i, 'at'], [/^--?(margin|padding|pad|around|space)$/i, 'room'],
   [/^--?(viewport.*|width|height|w|dims|device|resolution|window-size)$/i, 'sizes'], [/^--?(mobile|phone)$/i, 'sizes', '', 'shot :5173 -s phone'], [/^--?(desktop)$/i, 'sizes', '', 'shot :5173 -s desktop'],
   [/^--?(dark|dark-mode)$/i, 'themes', '', 'shot :5173 -t dark'], [/^--?(color-?scheme|scheme|mode)$/i, 'themes'],
   [/^--?(js|eval|script|exec|run|action|actions|click|type|press|e|code)$/i, 'do'], [/^--?(diff|compare|baseline)$/i, 'changed'], [/^--?(path|file|save|dest|dir)$/i, 'out'], [/^--?(\d*fps|framerate|frame-rate|full-?rate)$/i, 'smooth'],
@@ -38,7 +38,7 @@ const distance = (a, b) => {
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] !== b[j - 1]));
   return d[a.length][b.length];
 };
-const spelled = { do: '--do', at: '--at', full: '--full', sizes: '-s', themes: '-t', changed: '--changed', smooth: '--smooth', out: '-o', help: '--help', version: '--version' };
+const spelled = { do: '--do', at: '--at', room: '--room', full: '--full', sizes: '-s', themes: '-t', changed: '--changed', smooth: '--smooth', out: '-o', help: '--help', version: '--version' };
 
 function unknown(opt) {
   const habit = HABIT.find(([re]) => re.test(opt));
@@ -74,6 +74,7 @@ export function parseArgs(argv) {
   }
   if (o.sizes !== undefined) parseSizes(o.sizes);
   if (o.themes !== undefined) parseThemes(o.themes);
+  if (o.room !== undefined && !/^\d{1,4}$/.test(o.room)) throw new Usage(`--room needs the CSS px to show around the element of --at, got ${JSON.stringify(o.room)}\nexample: ${EXAMPLE.room}`);
   if (o.out !== undefined && !/[^/]\.png$/i.test(o.out)) throw new Usage(`-o needs a file name that ends in .png, got ${JSON.stringify(o.out)}\nexample: ${EXAMPLE.out}`);
   return o;
 }

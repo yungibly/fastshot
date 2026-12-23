@@ -123,7 +123,47 @@ other.locator("h1").innerText()`]);
 
   test('a text behind a layer that hides it is no overlap, two that both show are', async () => {
     const [a, b] = await Promise.all([shot(folder(), [P + '/layers', '-s', 'phone']), shot(folder(), [P + '/collide', '-s', 'phone'])]);
-    assert.match(a.out, /^page +nothing found$/m, a.out); assert.match(b.out, /^text-overlap +p "Under raised" is under b "Over raised" .*\n +p "Under bare" is under b "Over bare" .*\n.*\n +and 7 more text-overlap$/m, b.out);
+    assert.match(a.out, /^page +nothing found$/m, a.out); assert.match(b.out, /^text-overlap +p "Under raised" is under b "Over raised" .*\n +p "Under bare" is under b "Over bare" .*\n.*\n +and 8 more text-overlap$/m, b.out);
+    const c = await shot(folder(), [P + '/menus', '-s', '400x340@1', '--do', 'shot("x"); page.locator(".m").count()']); assert.match(c.out, /^result +4\n.*\n?page +nothing found$/m, c.out);
+  });
+
+  test('frames are at exactly their moments from the press before them on, however busy the machine is, and the page goes on from there', async () => {
+    const cpu = spawnSync('taskset', ['-V']).status === 0 ? String(availableParallelism() - 1) : undefined, d = folder(), hogs = [], code = 'page.click("#go"); frames(4, 100); console.log(js`[log.length, log.frames]`); shot("end"); page.waitForFunction(() => log.length > 3); js`[log.join(), Math.abs(document.timeline.currentTime - performance.now()) < 50, Math.abs(new Date() - Date.now()) < 50]`';
+    if (cpu) for (let i = 0; i < 6; i++) hogs.push(spawn('taskset', ['-c', cpu, process.execPath, '-e', 'const t = Date.now(); while (Date.now() - t < 12000);'], { stdio: 'ignore' }));
+    try {
+      const r = await shot(d, [P + '/ease', '-s', '460x180@1', '--do', code], { cpu }); assert.equal(r.code, 0, r.out + r.err); assert.doesNotMatch(r.out, /not settled|error/);
+      // Every box is where it belongs after so many ms: moved by transition, animate(), one with its start set by the clock, animation frames, a timer and Date, in a shadow root, by SVG.
+      for (const t of [0, 100, 200, 300]) for (let box = 0; box < 7; box++) { const f = join(d, `.shot/${t}ms.png`), y = 30 + 20 * box, slack = box === 4 ? 12 : 1; assert.equal(pixel(f, t + 20 - slack - 1, y), 'cc3333', `box ${box} at ${t} ms`); assert.equal(pixel(f, t + 21, y), 'ffffff', `box ${box} at ${t} ms`); if (t) assert.equal(pixel(f, t - slack - 1, y), 'ffffff', `box ${box} at ${t} ms`); }
+      const [, said, count] = r.out.match(/^log +\[(\d+),(\d+)\]$/m); assert.equal(+said, 2, r.out); assert.ok(count >= 18 && count <= 24, `sixty animation frames to the second: ${count} in 300 ms`);
+      assert.match(r.out, /^result +\["timer 1[01]0,next 1[5-7]0,end (?:3[89]|4[0-3])0,late 10[0-4]0",true,true\]$/m); assert.equal(pixel(join(d, '.shot/end.png'), 410, 30), 'cc3333');
+    } finally { for (const h of hogs) h.kill(); }
+  });
+
+  test('frames: without a distance, on a page that opens meanwhile, and after a press that fails', async () => {
+    const at = 'document.querySelector("#b") && new DOMMatrix(getComputedStyle(b).transform).e', d = folder(), r = await shot(d, [P + '/ease', '-s', '460x180@1', '--do', `page.click("#go"); frames(3, 0); js\`${at}\``]); assert.equal(r.code, 0, r.out); assert.ok(+r.out.match(/^result +([\d.]+)$/m)?.[1] > 0, r.out);
+    const s = await shot(folder(), [P + '/ease', '-s', '460x180@1', '--do', `try { page.click("#none", { timeout: 300 }); frames(2, 40) } catch { console.log("failed") } page.click("#go"); wait(500); js\`${at}\``]); assert.match(s.out, /^log +"failed"\nresult +400$/m, s.out);
+    const n = await shot(folder(), [P + '/tip', '-s', 'phone', '--do', 'page.click("a"); frames(2, 40); page.goto("/ease"); if (phone) page.click("#go"); frames(3, 100); js`log.join()`']); assert.equal(n.code, 0, n.out); assert.match(n.out, /5 shots/); assert.match(n.out, /^result +"timer 1[01]0,next 1[5-7]0"$/m, n.out);
+  });
+
+  test('at phone sizes a click is a tap, and still waits for the page it leads to', async () => {
+    const r = await shot(folder(), [P + '/tip', '--do', 'page.click("#b"); const tip = page.isVisible("#t"); page.locator("#b").click({ button: "right" }); page.getByText("Save").dblclick(); const all = js`log.join()`; page.mouse.move(0, 0); page.locator("a").click(); console.log(tip, all); page.url()']); assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /^log +desktop: true "click mouse,contextmenu mouse,click mouse,click mouse,dblclick "$/m); assert.match(r.out, /^log +phone: false "click touch,contextmenu mouse,click mouse,click mouse,dblclick "$/m); assert.match(r.out, /^result +"http:\/\/localhost:\d+\/state\?state=next"$/m);
+  });
+
+  test('a close-up leaves what can be seen where it is, and brings the rest into view', async () => {
+    const r = await shot(folder(), [P + '/list', '-s', 'desktop,phone', '--at', '#r12', '--do', 'page.hover("#r12"); shot("a"); const a = js`l.scrollTop`; js`l.scrollTop = 0`; shot("b"); [a, js`l.scrollTop > 200`]']); assert.equal(r.code, 0, r.out); assert.match(r.out, /^result +\[400,true\]$/m);
+    const s = await shot(folder(), [P + '/list', '-s', 'phone', '--at', '#l > div >> nth=0', '--do', 'shot(); js`l.scrollTop`']); assert.match(s.out, /^result +0$/m);
+  });
+
+  test('--room shows what sticks out of an element, and a tall one is one picture with what is open over it', async () => {
+    const d = folder(), f = join(d, '.shot/desktop.png'), css = (x, y, of = f) => pixel(of, 2 * x, 2 * y); let r = await shot(d, [P + '/side', '-s', 'desktop', '--at', '#s']); assert.equal(r.code, 0, r.out); assert.deepEqual(size(f), [2 * 248, 2 * 1048]); assert.deepEqual(size(r.sheet), [496, 24 + 2096]);
+    r = await shot(d, ['again', '--room', '110']); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /since/); assert.deepEqual(size(f), [2 * 420, 2 * 1220]);
+    // The bar at the top of the screen is left out.
+    assert.equal(css(380, 240), 'cc3333'); assert.equal(css(210, 1100), '3366cc'); assert.equal(css(210, 15), 'ffffff');
+    r = await shot(d, ['again', '--room', '320']); assert.equal(r.code, 0, r.out); const [one, two] = [1, 2].map(n => join(d, `.shot/desktop-${n}.png`)); assert.deepEqual([size(one), size(two)], [[2 * 840, 2 * 900], [2 * 840, 2 * 500]], 'too tall for one file');
+    // The page was scrolled to 250 to have the element in the middle, so the menu that sticks to the screen was at 750, and it is there once.
+    assert.equal(css(70, 780, one), '228844'); assert.equal(css(70, 740, one), 'ffffff'); for (let y = 5; y < 500; y += 40) assert.equal(css(70, y, two), 'ffffff');
+    r = await shot(d, [P + '/side', '--room', '9']); assert.equal(r.code, 2); assert.match(r.err, /--room is the room around the element of --at, and there is none/);
   });
 
   test('identical shots appear once, with every name', async () => {

@@ -13,6 +13,16 @@ const children = n => Object.values(n).flat().filter(v => v && typeof v.type ===
 const promiseCall = n => n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.name === 'Promise';
 const THEN = new Set(['then', 'catch', 'finally']);
 
+// Statements that start something in the page, and the call that films it.
+const INPUT = /^(click|dblclick|tap|hover|press|pressSequentially|type|fill|check|uncheck|setChecked|selectOption|dispatchEvent|focus|down|up|move|wheel|insertText|dragTo|dragAndDrop)$/;
+const bare = n => n?.type === 'ExpressionStatement' ? n.expression.type === 'AwaitExpression' ? n.expression.argument : n.expression : null;
+const films = n => bare(n)?.callee?.name === 'frames', starts = n => INPUT.test(bare(n)?.callee?.property?.name) || bare(n)?.tag?.name === 'js';
+/** The inputs that come right before frames(...). */
+function beforeFrames(ast) {
+  const all = new Set(), last = n => { if (n?.type === 'BlockStatement') last(n.body.at(-1)); else if (n?.type === 'IfStatement') { last(n.consequent); last(n.alternate); } else if (starts(n)) all.add(n); };
+  (function walk(n) { for (const list of [n.body, n.consequent]) if (Array.isArray(list)) list.forEach((s, i) => { if (films(list[i + 1])) last(s); }); children(n).forEach(walk); })(ast); return all;
+}
+
 /** Names that the snippet treats as promises itself. */
 function promised(ast) {
   const names = new Set();
@@ -28,7 +38,7 @@ function promised(ast) {
 
 export function transform(src) {
   const ast = parse(src, { ecmaVersion: 'latest', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true });
-  const open = new Map(), close = new Map(), theirs = promised(ast), last = ast.body.at(-1);
+  const open = new Map(), close = new Map(), theirs = promised(ast), filmed = beforeFrames(ast), last = ast.body.at(-1);
   const wrap = (n, a, b) => { open.set(n.start, (open.get(n.start) || '') + a); close.set(n.end, b + (close.get(n.end) || '')); };
   const optional = n => src.slice(n.start, n.end).includes('?.');
 
@@ -63,14 +73,14 @@ export function transform(src) {
   }
   // A place where an error should name its statement.
   // A statement must not start with a bracket: without a semicolon it would become a call of the line before.
-  const step = (n, whole) => { if (!n || isFunction(n)) return; wrap(n, `${whole ? '' : '('}await __at(${n.start},${n.end},async()=>(`, whole ? '))' : ')))'); expr(n); };
+  const step = (n, whole, film) => { if (!n || isFunction(n)) return; wrap(n, `${whole ? '' : '('}await __at(${n.start},${n.end},async()=>(`, `)${film ? ',"frames"' : ''}${whole ? ')' : '))'}`); expr(n); };
 
   (function statement(n) {
     if (!n || isFunction(n)) return;
     switch (n.type) {
       case 'ExpressionStatement':
         if (n === last) open.set(n.start, 'return ' + (open.get(n.start) || ''));
-        return step(n.expression, true);
+        return step(n.expression, true, filmed.has(n));
       case 'VariableDeclaration':
         for (const d of n.declarations) {
           if (!d.init || isFunction(d.init)) continue;
@@ -94,7 +104,7 @@ export function transform(src) {
   return out + src.slice(at);
 }
 
-/** Returns run(scope). scope.step(), if there is one, is called before every statement. Throws SyntaxError with a readable position for a snippet that does not parse. */
+/** Returns run(scope). scope.step(), if there is one, is called before every statement, with 'frames' if it is an input and frames() is next, and with 'failed' after one that failed. Throws SyntaxError with a readable position for a snippet that does not parse. */
 export function compile(src, names) {
   let code;
   try { code = transform(src); } catch (e) {
@@ -104,8 +114,9 @@ export function compile(src, names) {
   }
   // The inner function lets a snippet declare its own `context`, `phone` and so on.
   const f = new AsyncFunction('__at', '__held', ...names, `return (async () => {\n${code}\n})()`);
-  const at = step => async (a, b, run) => {
-    step?.(); try { return await run(); } catch (e) {
+  const at = step => async (a, b, run, next) => {
+    try { await step?.(next); return await run(); } catch (e) {
+      await step?.('failed');
       const err = e instanceof Error || (e && typeof e === 'object') ? e : new Error(String(e));
       err.statement ??= src.slice(a, b);
       throw err;

@@ -21,7 +21,7 @@ function signed(plan, page) {
 export function arrange(shots, about = () => '') {
   const groups = new Map();
   for (const s of shots) { const k = `${s.css} ${s.close} ${s.pieces.map(p => sum(p.png))}`; groups.has(k) ? groups.get(k).push(s) : groups.set(k, [s]); }
-  const units = [...groups.values()].map(g => { const s = g[0], zoom = s.close ? s.scale : 1; return { shot: s, label: together(g.map(x => x.parts)), w: Math.round(s.css[0] * zoom), h: Math.round(s.css[1] * zoom), k: s.scale / zoom, tall: s.css[1] * zoom > 1.5 * s.css[0] * zoom || s.css[1] * zoom > 2000 }; });
+  const units = [...groups.values()].map(g => { const s = g[0], zoom = s.close ? s.scale : 1; return { shot: s, label: together(g.map(x => x.parts)), w: Math.round(s.css[0] * zoom), h: Math.round(s.css[1] * zoom), k: s.scale / zoom, tall: s.css[1] * zoom > 1.5 * s.css[0] * zoom || s.css[1] * zoom > 2000, whole: s.close ? .7 : .9 }; }); // a close-up has twice the pixels it needs
   let shown = units, p = packStrips(units);
   while (!p && shown.length > 1) { shown = shown.slice(0, Math.ceil(shown.length / 2)); p = packStrips(shown); }
   if (!p) throw new Error('the pictures do not fit on a sheet');

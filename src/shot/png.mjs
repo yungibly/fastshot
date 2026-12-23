@@ -56,13 +56,22 @@ const crc = b => { let c = ~0; for (const v of b) c = CRC[(c ^ v) & 255] ^ c >>>
 export function crop(png, x, y, w, h) {
   const im = decode(png); if (!im) return png;
   const { width: W, height: H, channels: c, data } = im, l = Math.min(W - 1, Math.max(0, Math.floor(x + .01))), t = Math.min(H - 1, Math.max(0, Math.floor(y + .01)));
-  const r = Math.max(l + 1, Math.min(W, Math.ceil(x + w - .01))), b = Math.max(t + 1, Math.min(H, Math.ceil(y + h - .01))), stride = (r - l) * c, raw = Buffer.alloc((stride + 1) * (b - t));
-  for (let i = t, o = 0; i < b; i++, o += stride + 1) {
-    const from = (i * W + l) * c, up = from - W * c;
-    if (i === t) data.copy(raw, o + 1, from, from + stride); else { raw[o] = 2; for (let k = 0; k < stride; k++) raw[o + 1 + k] = data[from + k] - data[up + k]; }
+  const r = Math.max(l + 1, Math.min(W, Math.ceil(x + w - .01))), b = Math.max(t + 1, Math.min(H, Math.ceil(y + h - .01)));
+  return encode({ width: r - l, height: b - t, channels: c, data: data.subarray((t * W + l) * c) }, W * c);
+}
+/** Pictures of the same width as one, each below the one before. Null if they do not fit together. */
+export function stack(pngs) {
+  const all = pngs.map(decode); if (all.some(p => !p || p.width !== all[0].width || p.channels !== all[0].channels)) return null;
+  return encode({ ...all[0], height: all.reduce((h, p) => h + p.height, 0), data: Buffer.concat(all.map(p => p.data)) });
+}
+/** Pixels as a PNG, each row as its difference from the one above. `step`: the bytes from one row to the next. */
+function encode({ width, height, channels: c, data }, step = width * c) {
+  const stride = width * c, raw = Buffer.alloc((stride + 1) * height);
+  for (let i = 0, from = 0, o = 0; i < height; i++, from += step, o += stride + 1) {
+    if (!i) data.copy(raw, 1, 0, stride); else { raw[o] = 2; for (let k = 0; k < stride; k++) raw[o + 1 + k] = data[from + k] - data[from - step + k]; }
   }
-  const head = Buffer.alloc(13); head.writeUInt32BE(r - l, 0); head.writeUInt32BE(b - t, 4); head[8] = 8; head[9] = c === 3 ? 2 : 6;
-  return Buffer.concat([png.subarray(0, 8), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 3 })), chunk('IEND', Buffer.alloc(0))]);
+  const head = Buffer.alloc(13); head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head[8] = 8; head[9] = c === 3 ? 2 : 6;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 3 })), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** The colour as #rrggbb if the whole picture has only one, else null. One colour packs so well that most pictures need no decoding. */

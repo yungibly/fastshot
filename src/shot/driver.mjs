@@ -1,5 +1,5 @@
-// Everything that touches the browser or knows how time passes. Today time is real: `advance` sleeps. A stepped driver has to
-// offer the same functions with page time that runs only when it is asked to; nothing outside this file may notice.
+// Everything that touches the browser or knows how time passes. Usually time is real: `advance` sleeps. Between hold() and release() the page's
+// time runs only when `advance` asks it to; nothing outside this file may notice.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { statfsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -62,8 +62,21 @@ export async function newPage(browser, { width, height, scale = 1, theme = 'ligh
   await context.addInitScript(watch);
   const page = await context.newPage();
   pages.set(page, Object.assign(track(page, context), { phone, smooth, slow: false, hold: false, mute: new Set(), step: limits(page) }));
-  page.waitForTimeout = ms => advance(page, ms);
+  page.waitForTimeout = ms => advance(page, ms); if (phone) fingers(page);
   return { context, page };
+}
+
+/**
+ * At phone sizes a click is a tap: a mouse would stay over what it clicked and bring up tips that no finger brings. Clicks of locators come
+ * through their frame too. A double or right click, a long one and hover() stay with the mouse, as somebody asked for just that.
+ */
+function fingers(page) {
+  const net = pages.get(page), plain = o => !Object.keys(o ?? {}).some(k => /^(button|clickCount|delay|steps)$/.test(k) && o[k] !== undefined && o[k] !== { button: 'left', clickCount: 1 }[k]);
+  // Playwright's click waits for the page that it leads to, its tap does not. After an answer from the page, that has at least been asked for.
+  const arrived = async frame => { await within(frame.evaluate(() => 0), STEP_TIMEOUT, 'late').catch(() => {}); for (const start = useful(); net.leaving() && useful() - start < STEP_TIMEOUT;) await sleep(10); };
+  const teach = f => { const click = f.click.bind(f); f.click = async (selector, o) => { if (!plain(o)) return click(selector, o); await f.tap(selector, o); await arrived(f); }; };
+  page.frames().forEach(teach); page.on('frameattached', teach);
+  const click = page.mouse.click.bind(page.mouse); page.mouse.click = async (x, y, o) => { if (!plain(o)) return click(x, y, o); await page.touchscreen.tap(x, y); await arrived(page.mainFrame()); };
 }
 
 /** Playwright's own limits go by the clock. The function that this gives stretches them, before a step of a snippet, by what the page had to wait lately. */
@@ -87,7 +100,24 @@ export function endsIn(f) { left = f; reserve = f() * .15; }
 const starved = ([t, u]) => { const passed = now() - t; return passed > 1000 && (passed - (useful() - u)) / passed > .25; };
 
 /** Lets `ms` of page time pass, with every animation frame in it. */
-export async function advance(page, ms) { await everyFrame(page); await sleep(Math.max(0, +ms || 0)); }
+export async function advance(page, ms) { ms = Math.max(0, +ms || 0); if (pages.get(page)?.held) return hands(page, 'step', ms); await everyFrame(page); await sleep(ms); }
+
+/**
+ * Takes the page's time in hand: from now on it passes only in advance(), see watch.mjs. With `until` it goes on by itself until the next click,
+ * key or other input reaches the page, and stands still at that moment. So nothing is lost of what an input starts.
+ */
+export async function hold(page, until = false) {
+  const net = pages.get(page), cdp = await session(page), rate = playbackRate => cdp.send('Animation.setPlaybackRate', { playbackRate }); await everyFrame(page);
+  if (!net.held) { net.held = async () => { await rate(1); await cdp.send('Animation.disable'); }; await hands(page, 'hold'); await cdp.send('Animation.enable'); await rate(0); }
+  await hands(page, 'hold', until); if (!until) await hands(page, 'step', 0);
+}
+export async function release(page) { const net = pages.get(page), free = net?.held; if (!free) return; net.held = null; await free().catch(() => {}); await hands(page, 'release').catch(() => {}); }
+/** One of the functions in watch.mjs that hold the time, in all frames. A page that has just gone to another one is asked again there. */
+async function hands(page, what, arg) {
+  const net = pages.get(page), main = page.mainFrame(), ask = f => f.evaluate(([what, arg]) => window[Symbol.for('shot.watch')]?.[what](arg), [what, arg]), limit = 15_000 + 20 * (+arg || 0);
+  await Promise.all(page.frames().filter(f => !net.mute.has(f)).map(f => f === main ? within(ask(f).catch(e => { if (/context was destroyed|navigat/i.test(e.message)) return ask(f); throw e; }), limit, 'the page does not respond')
+    : within(ask(f), limit, 'stuck').catch(e => silent(net, f, e))));
+}
 
 /** From now on the page gets all its animation frames again. With `hold` that stays so, except while settle() waits. */
 export async function everyFrame(page, hold) {
@@ -199,7 +229,7 @@ export async function capture(page, { clip, scale = 'device', quality } = {}) {
 /** Runs code in the page as its console would: statements, top-level await, and `const` that lasts until the next call. */
 export async function evaluate(page, expression) {
   const cdp = await session(page), send = (m, p) => within(cdp.send(m, p), 30_000, 'the code in the page did not finish in 30 s');
-  pages.get(page).input(useful());
+  pages.get(page).input(useful()); if (pages.get(page).held) await hands(page, 'hold');
   const { result, exceptionDetails: bad } = await send('Runtime.evaluate', { expression, replMode: true, awaitPromise: true, userGesture: true });
   if (bad) throw new Error((bad.exception?.description || bad.text || 'error').split('\n    at ')[0]);
   if (!result.objectId) return result.unserializableValue ? Number(result.unserializableValue) : result.value;
@@ -218,6 +248,8 @@ function track(page, context) {
   const data = r => /^(xhr|fetch)$/.test(r.resourceType()), key = r => `${r.method()} ${r.url().replace(/([?&][^=&]*=)\d{10,}/g, '$1')} ${r.postData() ?? ''}`;
   info.waiting = () => { for (const [r, o] of open) if (!held.has(r) && !poll(o)) return r; return null; };
   info.holding = () => held.size > 0;
+  /** True while the page is on its way to another one. */
+  info.leaving = () => open.has(navigation);
   /** True while a message may come that nothing announces. */
   info.unsure = () => stream || sockets.size > 0;
   /** True while replies, polls or messages are coming in, which may still change what the page shows. */
